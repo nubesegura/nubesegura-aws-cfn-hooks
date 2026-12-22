@@ -1,0 +1,51 @@
+# Test network for the live tests: two private subnets, no internet gateway and no NAT. Nothing here is charged.
+# No resource carries its own tags: give the five project tags as stack tags.
+# No flow log: the network lives for one test session and has no route out.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: CloudFormation hooks baseline - live test network
+
+Parameters:
+  VpcCidr:
+    Type: String
+    AllowedPattern: ^10\.[0-9]{1,3}\.[0-9]{1,3}\.0/24$
+    Description: Free /24 range for this short-lived network
+
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - {Key: Name, Value: vpc-uswest2-cfnhooks-test-dev}
+
+  SubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Select [0, !Cidr [!Ref VpcCidr, 2, 6]]
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      Tags:
+        - {Key: Name, Value: snet-uswest2-cfnhooks-test-a-dev}
+
+  SubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Select [1, !Cidr [!Ref VpcCidr, 2, 6]]
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      Tags:
+        - {Key: Name, Value: snet-uswest2-cfnhooks-test-b-dev}
+
+Outputs:
+  SubnetAId:
+    Value: !Ref SubnetA
+    Export:
+      Name: cfnhooks-test-subnet-a
+  SubnetBId:
+    Value: !Ref SubnetB
+  SecurityGroupId:
+    Value: !GetAtt Vpc.DefaultSecurityGroup
+    Export:
+      Name: cfnhooks-test-security-group
