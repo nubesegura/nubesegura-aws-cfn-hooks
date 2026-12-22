@@ -27,7 +27,7 @@ node("hb", 1, "B", "Hooks that block", "prod only, types in FAIL only")
 node("fn", 2, "A", "Check function", "9 controls, always answers in 20 s")
 node("ex", 3, "C", "Exceptions table", "each account reads only its own")
 node("sns", 3, "D", "Findings topic", "findings and execution errors")
-node("ss", 4, "A", "Two StackSets", "Develop, days, approval, Prod", True)
+node("ss", 4, "A", "Two StackSets", "Dev, days, approval, prod", True)
 node("pk", 4, "B", "Package buckets", "code by hash, one per Region")
 node("pt", 4, "C", "Controls portal", "reads exceptions, shows catalog", True)
 node("ci", 4, "D", "GitHub Actions", "package and catalog, from main only", True)
@@ -54,7 +54,7 @@ bottom = d.legend(40, ly[4] + LH + 10, W - 80, [
     (7, "The owner writes exceptions through the loader role only."),
     (8, "The portal reads the exceptions."),
     ((9, 10), "Jobs on main deliver the catalog and the package."),
-    (11, "The StackSets install hooks and function: Develop first, Prod after several days, a review and approval, with the package of their Region."),
+    (11, "The StackSets install hooks and function: development accounts first, production after several days, a review and approval, with the package of their Region."),
 ], notes=["Everything starts in WARN; dev never blocks."], title="Flow legend and notes")
 d.h = bottom + 40
 d.write(args[0], "architect_layers", png="--png" in sys.argv, html_dir=args[1])

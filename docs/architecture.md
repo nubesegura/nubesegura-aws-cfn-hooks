@@ -23,9 +23,9 @@ resources in Shared Services (prod tier). Every resource that accepts tags carri
 |---|---|---|---|
 | Package bucket | `AWS::S3::Bucket`, `BucketPolicy` | `bckt-<region>-cfnhooks-packages-<account-id>-org` | Function code by hash, read by the StackSets role of the organization's accounts and, until the rollout and only in us-west-2, by the deploy role of dev |
 
-### Member stack (each Develop and Prod account, three Regions)
+### Member stack (each development and production account, three Regions)
 
-Installed by two StackSets, one for Develop and one for Prod. Until the rollout, only in dev and us-west-2:
+Installed by two StackSets, one for the development and one for the production accounts. Until the rollout, only in dev and us-west-2:
 `stk-uswest2-cfnhooks-member-dev`.
 
 | Resource | Type | Name | Environments | Purpose |

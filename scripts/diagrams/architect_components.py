@@ -8,7 +8,7 @@ W = 2900
 d = Diagram("cfn hooks AWS components", W, 2000)
 d.title_bar("CloudFormation Hooks - AWS components (no VPC)", draft="planned")
 
-d.container("mem", 440, 120, 1080, 1210, "Member account, Develop or Prod OU (TB1) - same stack in us-east-2, us-east-1, us-west-2", "account")
+d.container("mem", 440, 120, 1080, 1210, "Member account, development or production (TB1) - same stack in us-east-2, us-east-1, us-west-2", "account")
 d.container("mst", 480, 180, 1000, 1110, "StackSet instance: cfnhooks-&lt;env&gt;", "stack")
 d.container("sh", 1680, 120, 860, 1210, "Shared Services account (TB2)", "account")
 d.container("cen", 1720, 180, 780, 720, "us-east-2: stk-useast2-cfnhooks-central-org", "stack")
@@ -68,7 +68,7 @@ bottom = d.legend(40, 1370, W - 80, [
     (9, "The portal reads the exceptions (Scan)."),
     (10, "Job on main uploads the package under its hash, one bucket per Region."),
     (11, "Lambda copies the package from the bucket of its Region (TB5)."),
-    (12, "Two StackSets install the member stack: Develop first; Prod after several days, a review and approval. Never both at once."),
+    (12, "Two StackSets install the member stack: development first; production after several days, a review and approval. Never both at once."),
     (13, "Job on main delivers the catalog with the prod mode; public log shows only counts."),
     (14, "One customer key encrypts the exceptions table."),
     (15, "The deployer reads the prod modes at run time; they are in no repository."),
