@@ -1,0 +1,110 @@
+# Regional part, Shared Services. Stack: stk-<region>-cfnhooks-regional-org
+# Package bucket of one Region. Object key: cfnhooks/<sha256>/function.zip, never overwritten.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: CloudFormation hooks baseline - function package bucket
+
+Parameters:
+  OrganizationId:
+    Type: String
+    NoEcho: true
+    AllowedPattern: ^o-[a-z0-9]{10,32}$
+  OrganizationPaths:
+    Type: CommaDelimitedList
+    NoEcho: true
+    Description: Organization paths of the Develop and Prod OUs, each ending in /*
+  DevAccountId:
+    Type: String
+    NoEcho: true
+    Default: ""
+    AllowedPattern: ^$|^[0-9]{12}$
+    Description: Temporary, until the rollout. Lets the deploy role of dev read packages in us-west-2. Empty removes it.
+
+Mappings:
+  RegionCode:
+    us-east-1: {Code: useast1}
+    us-east-2: {Code: useast2}
+    us-west-2: {Code: uswest2}
+
+Conditions:
+  AllowDevDeployRole: !And
+    - !Equals [!Ref "AWS::Region", us-west-2]
+    - !Not [!Equals [!Ref DevAccountId, ""]]
+
+Resources:
+  PackageBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub
+        - bckt-${Code}-cfnhooks-packages-${AWS::AccountId}-org
+        - Code: !FindInMap [RegionCode, !Ref "AWS::Region", Code]
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-old-versions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 90
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: cfnhooks}
+        - {Key: app-name, Value: cfnhooks}
+        - {Key: repo-name, Value: nubesegura-aws-cfn-hooks}
+        - {Key: env-type, Value: org}
+
+  PackageBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Bucket: !Ref PackageBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: StackSetRolesReadPackages
+            Effect: Allow
+            Principal: "*"
+            Action: s3:GetObject
+            Resource: !Sub ${PackageBucket.Arn}/cfnhooks/*
+            Condition:
+              StringEquals:
+                aws:PrincipalOrgID: !Ref OrganizationId
+              "ForAnyValue:StringLike":
+                aws:PrincipalOrgPaths: !Ref OrganizationPaths
+              ArnLike:
+                aws:PrincipalArn: !Sub arn:${AWS::Partition}:iam::*:role/stacksets-exec-*
+          - !If
+            - AllowDevDeployRole
+            - Sid: TemporaryDevDeployRoleReadsPackages
+              Effect: Allow
+              Principal:
+                AWS: !Sub arn:${AWS::Partition}:iam::${DevAccountId}:role/iamr-useast2-baseline-githubdeploy-org
+              Action: s3:GetObject
+              Resource: !Sub ${PackageBucket.Arn}/cfnhooks/*
+            - !Ref AWS::NoValue
+          - Sid: DenyWithoutTls
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt PackageBucket.Arn
+              - !Sub ${PackageBucket.Arn}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"

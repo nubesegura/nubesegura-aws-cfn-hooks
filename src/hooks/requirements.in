@@ -1,0 +1,2 @@
+# Packaged with the function. boto3 comes from the Lambda runtime.
+pyyaml==6.0.5

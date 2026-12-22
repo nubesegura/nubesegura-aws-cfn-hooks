@@ -1,0 +1,388 @@
+# Member part: one stack per account and Region. No Transform. Keep under 51,200 bytes (sent as a template body).
+# A release edits only the two Default values of the package hash (scripts/package.sh prints them).
+AWSTemplateFormatVersion: "2010-09-09"
+Description: CloudFormation hooks baseline - check function and hooks
+
+Parameters:
+  EnvType:
+    Type: String
+    AllowedValues: [dev, prod]
+  PackageHash:
+    Type: String
+    AllowedPattern: ^[0-9a-f]{64}$
+    Default: "bb31a1b4eb21d8bbf83aaae16a60131f9028ceb3c3dab4ac1d1770e3b34367b5"
+    Description: SHA-256 of the package in hexadecimal (object key)
+  PackageCodeSha256:
+    Type: String
+    AllowedPattern: ^[A-Za-z0-9+/]{43}=$
+    Default: "uzGhtOsh2Lv4OqrhamATH5AozrPD2rSsHRdw47NDZ7U="
+    Description: The same SHA-256 in base64 (Lambda publishes the version only if it matches)
+  SharedServicesAccountId:
+    Type: String
+    AllowedPattern: ^[0-9]{12}$
+  DataKeyArn:
+    Type: String
+    Default: ""
+    AllowedPattern: ^$|^arn:aws:kms:us-east-2:[0-9]{12}:key/[0-9a-f-]{36}$
+    Description: Key of the exceptions table. Empty until the table exists.
+  PortalUrl:
+    Type: String
+    Default: ""
+    MaxLength: 70
+    AllowedPattern: ^$|^https://[A-Za-z0-9._/-]+$
+    Description: Link added to the emails. The length limit keeps the version description within 256.
+  BlockHookStatus:
+    Type: String
+    AllowedValues: [ENABLED, DISABLED]
+    Default: ENABLED
+    Description: DISABLED switches off the blocking hooks only
+  ModeS3005:
+    Type: String
+    AllowedValues: [WARN, FAIL]
+  ModeRds003:
+    Type: String
+    AllowedValues: [WARN, FAIL]
+  ModeLambda002:
+    Type: String
+    AllowedValues: [WARN, FAIL]
+  ModeEks002:
+    Type: String
+    AllowedValues: [WARN, FAIL]
+  ModeEks003:
+    Type: String
+    AllowedValues: [WARN, FAIL]
+  ModeCloudfront002:
+    Type: String
+    AllowedValues: [WARN, FAIL]
+  ModeCloudfront003:
+    Type: String
+    AllowedValues: [WARN, FAIL]
+  ModeTag001:
+    Type: String
+    AllowedValues: [WARN, FAIL]
+  ModeTag002:
+    Type: String
+    AllowedValues: [WARN, FAIL]
+
+Rules:
+  # The placeholder of the package hash: without this a first create fails late and must be deleted.
+  PackageIsReleased:
+    Assertions:
+      - Assert: !Not [!Equals [!Ref PackageHash, "0000000000000000000000000000000000000000000000000000000000000000"]]
+        AssertDescription: PackageHash has no released value
+  DevNeverBlocks:
+    RuleCondition: !Equals [!Ref EnvType, dev]
+    Assertions:
+      - Assert: !Equals [!Ref ModeS3005, WARN]
+        AssertDescription: ModeS3005 must be WARN in dev
+      - Assert: !Equals [!Ref ModeRds003, WARN]
+        AssertDescription: ModeRds003 must be WARN in dev
+      - Assert: !Equals [!Ref ModeLambda002, WARN]
+        AssertDescription: ModeLambda002 must be WARN in dev
+      - Assert: !Equals [!Ref ModeEks002, WARN]
+        AssertDescription: ModeEks002 must be WARN in dev
+      - Assert: !Equals [!Ref ModeEks003, WARN]
+        AssertDescription: ModeEks003 must be WARN in dev
+      - Assert: !Equals [!Ref ModeCloudfront002, WARN]
+        AssertDescription: ModeCloudfront002 must be WARN in dev
+      - Assert: !Equals [!Ref ModeCloudfront003, WARN]
+        AssertDescription: ModeCloudfront003 must be WARN in dev
+      - Assert: !Equals [!Ref ModeTag001, WARN]
+        AssertDescription: ModeTag001 must be WARN in dev
+      - Assert: !Equals [!Ref ModeTag002, WARN]
+        AssertDescription: ModeTag002 must be WARN in dev
+
+Mappings:
+  RegionCode:
+    us-east-1: {Code: useast1}
+    us-east-2: {Code: useast2}
+    us-west-2: {Code: uswest2}
+
+Conditions:
+  IsProd: !Equals [!Ref EnvType, prod]
+  HasDataKey: !Not [!Equals [!Ref DataKeyArn, ""]]
+  FailS3005: !Equals [!Ref ModeS3005, FAIL]
+  FailRds003: !Equals [!Ref ModeRds003, FAIL]
+  FailLambda002: !Equals [!Ref ModeLambda002, FAIL]
+  FailEks002: !Equals [!Ref ModeEks002, FAIL]
+  FailEks003: !Equals [!Ref ModeEks003, FAIL]
+  FailCloudfront002: !Equals [!Ref ModeCloudfront002, FAIL]
+  FailCloudfront003: !Equals [!Ref ModeCloudfront003, FAIL]
+  FailTag001: !Equals [!Ref ModeTag001, FAIL]
+  FailTag002: !Equals [!Ref ModeTag002, FAIL]
+  FailCloudfront: !Or [!Condition FailCloudfront002, !Condition FailCloudfront003]
+  HasResourceBlock: !And
+    - !Condition IsProd
+    - !Or
+      - !Condition FailS3005
+      - !Condition FailRds003
+      - !Condition FailLambda002
+      - !Condition FailEks002
+      - !Condition FailEks003
+      - !Condition FailCloudfront
+  HasStackBlock: !And
+    - !Condition IsProd
+    - !Or [!Condition FailTag001, !Condition FailTag002]
+
+Resources:
+  FunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub
+        - /aws/lambda/fnc-${Code}-cfnhooks-check-${EnvType}
+        - Code: !FindInMap [RegionCode, !Ref "AWS::Region", Code]
+      RetentionInDays: 90
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: cfnhooks}
+        - {Key: app-name, Value: cfnhooks}
+        - {Key: repo-name, Value: nubesegura-aws-cfn-hooks}
+        - {Key: env-type, Value: !Ref EnvType}
+
+  CheckRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub
+        - iamr-${Code}-cfnhooks-check-${EnvType}
+        - Code: !FindInMap [RegionCode, !Ref "AWS::Region", Code]
+      PermissionsBoundary: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/iamp-useast2-baseline-boundary-org
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: check
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: OwnLog
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt FunctionLogGroup.Arn
+              - Sid: ReadOwnStacks
+                Effect: Allow
+                Action: [cloudformation:DescribeStacks, cloudformation:GetTemplate]
+                Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/*
+              # Lambda.5. This call has no resource-level permission.
+              - Sid: ReadSubnets
+                Effect: Allow
+                Action: ec2:DescribeSubnets
+                Resource: "*"
+              - Sid: PublishFindings
+                Effect: Allow
+                Action: sns:Publish
+                Resource: !Sub arn:${AWS::Partition}:sns:us-east-2:${SharedServicesAccountId}:sns-useast2-cfnhooks-findings-org
+              - !If
+                - IsProd
+                - Sid: Traces
+                  Effect: Allow
+                  Action: [xray:PutTraceSegments, xray:PutTelemetryRecords]
+                  Resource: "*"
+                - !Ref AWS::NoValue
+              - !If
+                - HasDataKey
+                - Sid: ReadExceptions
+                  Effect: Allow
+                  Action: [dynamodb:GetItem, dynamodb:BatchGetItem]
+                  Resource: !Sub arn:${AWS::Partition}:dynamodb:us-east-2:${SharedServicesAccountId}:table/tb-useast2-cfnhooks-exceptions-org
+                - !Ref AWS::NoValue
+              - !If
+                - HasDataKey
+                - Sid: DecryptExceptions
+                  Effect: Allow
+                  Action: kms:Decrypt
+                  Resource: !Ref DataKeyArn
+                  Condition:
+                    StringEquals:
+                      kms:ViaService: dynamodb.us-east-2.amazonaws.com
+                - !Ref AWS::NoValue
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: cfnhooks}
+        - {Key: app-name, Value: cfnhooks}
+        - {Key: repo-name, Value: nubesegura-aws-cfn-hooks}
+        - {Key: env-type, Value: !Ref EnvType}
+
+  CheckFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub
+        - fnc-${Code}-cfnhooks-check-${EnvType}
+        - Code: !FindInMap [RegionCode, !Ref "AWS::Region", Code]
+      Runtime: python3.15
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 25
+      Handler: handler.handler
+      Role: !GetAtt CheckRole.Arn
+      Code:
+        S3Bucket: !Sub
+          - bckt-${Code}-cfnhooks-packages-${SharedServicesAccountId}-org
+          - Code: !FindInMap [RegionCode, !Ref "AWS::Region", Code]
+        S3Key: !Sub cfnhooks/${PackageHash}/function.zip
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref FunctionLogGroup
+      TracingConfig:
+        Mode: !If [IsProd, Active, PassThrough]
+      Environment:
+        Variables:
+          ENV_TYPE: !Ref EnvType
+          MODES: !Sub '{"SC-AWS-S3-005":"${ModeS3005}","SC-AWS-RDS-003":"${ModeRds003}","SC-AWS-LAMBDA-002":"${ModeLambda002}","SC-AWS-EKS-002":"${ModeEks002}","SC-AWS-EKS-003":"${ModeEks003}","SC-AWS-CLOUDFRONT-002":"${ModeCloudfront002}","SC-AWS-CLOUDFRONT-003":"${ModeCloudfront003}","SC-AWS-TAG-001":"${ModeTag001}","SC-AWS-TAG-002":"${ModeTag002}"}'
+          FINDINGS_TOPIC_ARN: !Sub arn:${AWS::Partition}:sns:us-east-2:${SharedServicesAccountId}:sns-useast2-cfnhooks-findings-org
+          EXCEPTIONS_TABLE_ARN: !If
+            - HasDataKey
+            - !Sub arn:${AWS::Partition}:dynamodb:us-east-2:${SharedServicesAccountId}:table/tb-useast2-cfnhooks-exceptions-org
+            - ""
+          PORTAL_URL: !Ref PortalUrl
+          WEB_ACL_PARAMETER: /addons/org/waf/web-acl-arn
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: cfnhooks}
+        - {Key: app-name, Value: cfnhooks}
+        - {Key: repo-name, Value: nubesegura-aws-cfn-hooks}
+        - {Key: env-type, Value: !Ref EnvType}
+
+  # A version is a frozen copy of code and configuration. Every parameter that reaches the function, and the hash
+  # of the Properties above (scripts/package_tool.py config-hash), must be in the Description.
+  FunctionVersion:
+    Type: AWS::Lambda::Version
+    Properties:
+      FunctionName: !Ref CheckFunction
+      CodeSha256: !Ref PackageCodeSha256
+      Description: !Sub "env=${EnvType} ss=${SharedServicesAccountId} cfg=e3f75c8fe9df3f99 modes=${ModeS3005},${ModeRds003},${ModeLambda002},${ModeEks002},${ModeEks003},${ModeCloudfront002},${ModeCloudfront003},${ModeTag001},${ModeTag002} key=${DataKeyArn} url=${PortalUrl}"
+
+  InvokeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub
+        - iamr-${Code}-cfnhooks-invoke-${EnvType}
+        - Code: !FindInMap [RegionCode, !Ref "AWS::Region", Code]
+      PermissionsBoundary: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/iamp-useast2-baseline-boundary-org
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: hooks.cloudformation.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: invoke
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource:
+                  - !GetAtt CheckFunction.Arn
+                  - !Sub ${CheckFunction.Arn}:*
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: cfnhooks}
+        - {Key: app-name, Value: cfnhooks}
+        - {Key: repo-name, Value: nubesegura-aws-cfn-hooks}
+        - {Key: env-type, Value: !Ref EnvType}
+
+  # The warning hooks come after the blocking ones: WARN to FAIL adds blocking first; FAIL to WARN restores the
+  # warning before the blocking hook is deleted.
+  ResourceBlockHook:
+    Type: AWS::CloudFormation::LambdaHook
+    Condition: HasResourceBlock
+    Properties:
+      Alias: NubeSegura::CfnHooksProd::ResourceBlock
+      HookStatus: !Ref BlockHookStatus
+      FailureMode: FAIL
+      LambdaFunction: !Ref FunctionVersion
+      ExecutionRole: !GetAtt InvokeRole.Arn
+      TargetOperations: [RESOURCE]
+      TargetFilters:
+        TargetNames:
+          - !If [FailS3005, AWS::S3::BucketPolicy, !Ref "AWS::NoValue"]
+          - !If [FailRds003, AWS::RDS::DBInstance, !Ref "AWS::NoValue"]
+          - !If [FailLambda002, AWS::Lambda::Function, !Ref "AWS::NoValue"]
+          - !If [FailEks002, AWS::EKS::Cluster, !Ref "AWS::NoValue"]
+          - !If [FailEks003, AWS::EKS::Nodegroup, !Ref "AWS::NoValue"]
+          - !If [FailCloudfront, AWS::CloudFront::Distribution, !Ref "AWS::NoValue"]
+        Actions: [CREATE, UPDATE]
+      StackFilters:
+        FilteringCriteria: ALL
+        StackNames:
+          Exclude:
+            - !Ref AWS::StackName
+
+  StackBlockHook:
+    Type: AWS::CloudFormation::LambdaHook
+    Condition: HasStackBlock
+    Properties:
+      Alias: NubeSegura::CfnHooksProd::StackBlock
+      HookStatus: !Ref BlockHookStatus
+      FailureMode: FAIL
+      LambdaFunction: !Ref FunctionVersion
+      ExecutionRole: !GetAtt InvokeRole.Arn
+      TargetOperations: [STACK]
+      TargetFilters:
+        Actions: [CREATE, UPDATE]
+      StackFilters:
+        FilteringCriteria: ALL
+        StackNames:
+          Exclude:
+            - !Ref AWS::StackName
+
+  ResourceWarnHook:
+    Type: AWS::CloudFormation::LambdaHook
+    # Order only: DependsOn cannot name a resource whose condition is false.
+    Metadata:
+      After: !If [HasResourceBlock, !Ref ResourceBlockHook, none]
+    Properties:
+      Alias: !Sub
+        - NubeSegura::CfnHooks${Env}::ResourceWarn
+        - Env: !If [IsProd, Prod, Dev]
+      HookStatus: ENABLED
+      FailureMode: WARN
+      LambdaFunction: !Ref FunctionVersion
+      ExecutionRole: !GetAtt InvokeRole.Arn
+      TargetOperations: [RESOURCE]
+      TargetFilters:
+        TargetNames:
+          - AWS::S3::BucketPolicy
+          - AWS::RDS::DBInstance
+          - AWS::Lambda::Function
+          - AWS::EKS::Cluster
+          - AWS::EKS::Nodegroup
+          - AWS::CloudFront::Distribution
+        Actions: [CREATE, UPDATE]
+      StackFilters:
+        FilteringCriteria: ALL
+        StackNames:
+          Exclude:
+            - !Ref AWS::StackName
+
+  StackWarnHook:
+    Type: AWS::CloudFormation::LambdaHook
+    # Order only: DependsOn cannot name a resource whose condition is false.
+    Metadata:
+      After: !If [HasStackBlock, !Ref StackBlockHook, none]
+    Properties:
+      Alias: !Sub
+        - NubeSegura::CfnHooks${Env}::StackWarn
+        - Env: !If [IsProd, Prod, Dev]
+      HookStatus: ENABLED
+      FailureMode: WARN
+      LambdaFunction: !Ref FunctionVersion
+      ExecutionRole: !GetAtt InvokeRole.Arn
+      TargetOperations: [STACK]
+      TargetFilters:
+        Actions: [CREATE, UPDATE]
+      StackFilters:
+        FilteringCriteria: ALL
+        StackNames:
+          Exclude:
+            - !Ref AWS::StackName

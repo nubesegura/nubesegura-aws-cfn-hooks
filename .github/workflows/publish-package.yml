@@ -1,0 +1,84 @@
+# Builds the function package and uploads it, by hash, to the package buckets of Shared Services. It installs
+# nothing: the release pull request then writes the hash into templates/member.yaml. The logs are public.
+name: publish-package
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - src/**
+      - scripts/package.sh
+      - scripts/package_tool.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-package
+  cancel-in-progress: false
+
+env:
+  # Regions that have a regional stack. us-east-2 and us-east-1 are added with the rollout.
+  PACKAGE_REGIONS: us-west-2
+
+jobs:
+  publish:
+    # A merge publishes only once the buckets exist: set the repository variable PUBLISH_PACKAGE then.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || vars.PUBLISH_PACKAGE == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: infra
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Mask private values
+        env:
+          ROLE_ARN: ${{ secrets.ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          if [[ -z $ROLE_ARN ]]; then echo "::error::The secret ROLE_ARN is missing"; exit 1; fi
+          printf '::add-mask::%s\n' "$(cut -d: -f5 <<<"$ROLE_ARN")"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+
+      # Before the credentials: the build installs the one locked dependency and verifies its hash.
+      - name: Build the package
+        run: bash scripts/package.sh
+
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.ROLE_ARN }}
+          aws-region: us-east-2
+          mask-aws-account-id: true
+
+      - name: Upload without overwriting
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/upload.log"
+          package=.aws-sam/package/function.zip
+          hash="$(sha256sum "$package" | cut -d' ' -f1)"
+          account="$(aws sts get-caller-identity --query Account --output text 2>"$log")"
+          printf '::add-mask::%s\n' "$account"
+          for region in $PACKAGE_REGIONS; do
+            if aws s3api put-object --region "$region" --body "$package" --if-none-match '*' \
+              --bucket "bckt-${region//-/}-cfnhooks-packages-${account}-org" \
+              --key "cfnhooks/$hash/function.zip" >"$log" 2>&1; then
+              echo "$region: uploaded"
+            elif grep -q PreconditionFailed "$log"; then
+              echo "$region: already there"
+            else
+              echo "::error::The upload to $region failed"
+              grep -ohE '[A-Za-z]*(Error|Exception|Denied|NoSuchBucket)[A-Za-z]*' "$log" | sort -u || true
+              exit 1
+            fi
+          done

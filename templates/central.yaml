@@ -1,0 +1,72 @@
+# Central part, Shared Services, us-east-2. Stack: stk-useast2-cfnhooks-central-org
+# The exceptions table, its key, the loader role and the audit log arrive with the exceptions.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: CloudFormation hooks baseline - findings topic
+
+Parameters:
+  AlertEmail:
+    Type: String
+    NoEcho: true
+    MinLength: 3
+    Description: Recipient of findings and execution errors
+  OrganizationId:
+    Type: String
+    NoEcho: true
+    AllowedPattern: ^o-[a-z0-9]{10,32}$
+  OrganizationPaths:
+    Type: CommaDelimitedList
+    NoEcho: true
+    Description: Organization paths of the Develop and Prod OUs, each ending in /*
+
+Resources:
+  FindingsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: sns-useast2-cfnhooks-findings-org
+      Tags:
+        - {Key: team-owner, Value: nube-segura}
+        - {Key: project-name, Value: cfnhooks}
+        - {Key: app-name, Value: cfnhooks}
+        - {Key: repo-name, Value: nubesegura-aws-cfn-hooks}
+        - {Key: env-type, Value: org}
+
+  FindingsTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref FindingsTopic]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: CheckRolesPublish
+            Effect: Allow
+            Principal: "*"
+            Action: sns:Publish
+            Resource: !Ref FindingsTopic
+            Condition:
+              StringEquals:
+                aws:PrincipalOrgID: !Ref OrganizationId
+              "ForAnyValue:StringLike":
+                aws:PrincipalOrgPaths: !Ref OrganizationPaths
+              ArnLike:
+                aws:PrincipalArn:
+                  - !Sub arn:${AWS::Partition}:iam::*:role/iamr-useast2-cfnhooks-check-dev
+                  - !Sub arn:${AWS::Partition}:iam::*:role/iamr-useast2-cfnhooks-check-prod
+                  - !Sub arn:${AWS::Partition}:iam::*:role/iamr-useast1-cfnhooks-check-dev
+                  - !Sub arn:${AWS::Partition}:iam::*:role/iamr-useast1-cfnhooks-check-prod
+                  - !Sub arn:${AWS::Partition}:iam::*:role/iamr-uswest2-cfnhooks-check-dev
+                  - !Sub arn:${AWS::Partition}:iam::*:role/iamr-uswest2-cfnhooks-check-prod
+          - Sid: DenyWithoutTls
+            Effect: Deny
+            Principal: "*"
+            Action: [sns:Publish, sns:Subscribe]
+            Resource: !Ref FindingsTopic
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  FindingsSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref FindingsTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail

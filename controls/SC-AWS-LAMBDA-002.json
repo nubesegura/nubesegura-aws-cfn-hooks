@@ -1,0 +1,56 @@
+{
+  "schema_version": "0.3",
+  "id": "SC-AWS-LAMBDA-002",
+  "title": "Lambda functions in a VPC should use at least two availability zones",
+  "description": "Checks that the subnets of a function connected to a VPC are in two or more availability zones. A function without VpcConfig is compliant. A subnet that the same operation has not created yet cannot be read.",
+  "prevents": "A function that stops working when one availability zone fails.",
+  "engines": [
+    "hook"
+  ],
+  "environments": [
+    "dev",
+    "prod"
+  ],
+  "regions": [
+    "us-east-1",
+    "us-east-2",
+    "us-west-2"
+  ],
+  "mode": {
+    "dev": "WARN"
+  },
+  "security_hub": {
+    "control": "Lambda.5",
+    "severity": "MEDIUM"
+  },
+  "coverage": {
+    "cloudformation": true,
+    "terraform": false
+  },
+  "resources": {
+    "cloudformation": {
+      "type": "AWS::Lambda::Function",
+      "logical_id": "ExampleFunction",
+      "required_properties": [
+        "VpcConfig.SubnetIds"
+      ]
+    },
+    "terraform": {
+      "type": "aws_lambda_function",
+      "logical_id": "example",
+      "required_properties": [
+        "vpc_config.subnet_ids"
+      ]
+    }
+  },
+  "examples": {
+    "cloudformation": {
+      "compliant": "ExampleFunction:\n  Type: AWS::Lambda::Function\n  Properties:\n    VpcConfig:\n      SubnetIds: [subnet-zone-a, subnet-zone-b]",
+      "non_compliant": "ExampleFunction:\n  Type: AWS::Lambda::Function\n  Properties:\n    VpcConfig:\n      SubnetIds: [subnet-zone-a]"
+    },
+    "terraform": {
+      "compliant": "resource \"aws_lambda_function\" \"example\" {\n  vpc_config {\n    subnet_ids = [\"subnet-zone-a\", \"subnet-zone-b\"]\n  }\n}",
+      "non_compliant": "resource \"aws_lambda_function\" \"example\" {\n  vpc_config {\n    subnet_ids = [\"subnet-zone-a\"]\n  }\n}"
+    }
+  }
+}

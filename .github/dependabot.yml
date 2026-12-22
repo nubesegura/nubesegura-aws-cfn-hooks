@@ -1,0 +1,38 @@
+version: 2
+multi-ecosystem-groups:
+  weekly:
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/Panama
+    open-pull-requests-limit: 1
+    commit-message:
+      prefix: deps
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - /
+    groups:
+      security:
+        applies-to: security-updates
+        patterns:
+          - '*'
+    exclude-paths:
+      - .github/workflows/security-scan.yml
+    patterns:
+      - '*'
+    multi-ecosystem-group: weekly
+
+  - package-ecosystem: pip
+    directories:
+      - /
+      - /src/hooks
+    groups:
+      security:
+        applies-to: security-updates
+        patterns:
+          - '*'
+    patterns:
+      - '*'
+    multi-ecosystem-group: weekly

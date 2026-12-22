@@ -1,0 +1,79 @@
+"""The only place where concrete adapters are chosen."""
+
+import logging
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+import boto3
+from botocore.config import Config
+
+from cfnhooks.adapters.inbound.hook_event import handle
+from cfnhooks.adapters.outbound.aws_reads import AwsReads, AwsStacks
+from cfnhooks.adapters.outbound.json_log import JsonLog
+from cfnhooks.adapters.outbound.no_exceptions import NoExceptions
+from cfnhooks.adapters.outbound.sns_notifier import SnsNotifier
+from cfnhooks.adapters.outbound.system_clock import SystemClock
+from cfnhooks.application.budget import Budget
+from cfnhooks.application.error_limit import ErrorEmailLimiter
+from cfnhooks.application.ports.ports import Clock
+from cfnhooks.application.use_cases.evaluate import Engine
+from cfnhooks.config.settings import read_settings, topic
+from cfnhooks.domain.registry import discover
+
+_CONNECT_SECONDS = 1
+_READ_SECONDS = 2
+_EMAIL_READ_SECONDS = 1
+
+
+@dataclass(frozen=True)
+class Clients:
+    ec2: Any
+    cloudformation: Any
+    sns: Any
+
+
+def _client(service: str, region: str, read_seconds: int) -> Any:
+    config = Config(
+        connect_timeout=_CONNECT_SECONDS,
+        read_timeout=read_seconds,
+        retries={"total_max_attempts": 1, "mode": "standard"},
+    )
+    return boto3.client(service, region_name=region, config=config)
+
+
+def aws_clients(region: str, topic_region: str) -> Clients:
+    return Clients(
+        ec2=_client("ec2", region, _READ_SECONDS),
+        cloudformation=_client("cloudformation", region, _READ_SECONDS),
+        sns=_client("sns", topic_region or region, _EMAIL_READ_SECONDS),
+    )
+
+
+def build_handler(
+    environ: Mapping[str, str], *, clients: Clients | None = None, clock: Clock | None = None
+) -> Callable[[object, Any], dict[str, str]]:
+    # SDK messages can quote requests and responses, which may hold secrets.
+    for name in ("boto3", "botocore", "urllib3"):
+        logging.getLogger(name).setLevel(logging.CRITICAL)
+    topic_arn, topic_region = topic(environ)
+    clients = clients or aws_clients(environ.get("AWS_REGION", ""), topic_region)
+    clock = clock or SystemClock()
+    budget = Budget(clock)
+    engine = Engine(
+        settings=read_settings(environ),
+        controls=discover(),
+        reads=AwsReads(clients.ec2, budget, clock),
+        exceptions=NoExceptions(),
+        stacks=AwsStacks(clients.cloudformation, budget, clock),
+        notifier=SnsNotifier(clients.sns, topic_arn),
+        log=JsonLog(),
+        budget=budget,
+        limiter=ErrorEmailLimiter(clock),
+        clock=clock,
+    )
+
+    def handler(event: object, context: Any) -> dict[str, str]:
+        return handle(engine, event, context.invoked_function_arn)
+
+    return handler

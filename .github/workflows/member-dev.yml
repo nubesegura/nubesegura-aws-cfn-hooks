@@ -1,0 +1,71 @@
+# Direct installation of the member stack in dev, us-west-2 (only until the rollout). Everything in WARN. Only by hand.
+# The package hash is the one written in templates/member.yaml. No service role is passed to CloudFormation: the
+# package is read with the deploy role, the one the bucket policy allows. The logs are public.
+name: member-dev
+
+on:
+  workflow_dispatch:
+    inputs:
+      execute:
+        description: Execute the changes (off shows them only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: member-dev
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Mask private values
+        env:
+          ROLE_ARN: ${{ secrets.ROLE_ARN }}
+          SHARED_ACCOUNT_ID: ${{ secrets.SHARED_ACCOUNT_ID }}
+          DATA_KEY_ARN: ${{ secrets.DATA_KEY_ARN }}
+        run: |
+          set -euo pipefail
+          mask() { if [[ -n $1 ]]; then printf '::add-mask::%s\n' "$1"; fi; }
+          for name in ROLE_ARN SHARED_ACCOUNT_ID; do
+            if [[ -z ${!name} ]]; then echo "::error::The secret $name is missing"; exit 1; fi
+          done
+          mask "$(cut -d: -f5 <<<"$ROLE_ARN")"
+          mask "$SHARED_ACCOUNT_ID"
+          mask "$DATA_KEY_ARN"
+          mask "${DATA_KEY_ARN##*/}"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.ROLE_ARN }}
+          aws-region: us-west-2
+          mask-aws-account-id: true
+
+      - name: Show and apply the changes
+        env:
+          EXECUTE: ${{ inputs.execute }}
+          SHARED_ACCOUNT_ID: ${{ secrets.SHARED_ACCOUNT_ID }}
+          DATA_KEY_ARN: ${{ secrets.DATA_KEY_ARN }}
+        run: |
+          set -euo pipefail
+          # An update keeps the previous value of every parameter not given, so a new Default would be ignored.
+          default_of() { sed -n "/^  $1:\$/,/Default:/s/^ *Default: \"\(.*\)\"\$/\1/p" templates/member.yaml; }
+          bash .github/scripts/deploy_stack.sh stk-uswest2-cfnhooks-member-dev us-west-2 templates/member.yaml dev \
+            EnvType=dev "SharedServicesAccountId=$SHARED_ACCOUNT_ID" "DataKeyArn=$DATA_KEY_ARN" \
+            "PackageHash=$(default_of PackageHash)" "PackageCodeSha256=$(default_of PackageCodeSha256)" \
+            PortalUrl= BlockHookStatus=ENABLED \
+            ModeS3005=WARN ModeRds003=WARN ModeLambda002=WARN ModeEks002=WARN ModeEks003=WARN \
+            ModeCloudfront002=WARN ModeCloudfront003=WARN ModeTag001=WARN ModeTag002=WARN

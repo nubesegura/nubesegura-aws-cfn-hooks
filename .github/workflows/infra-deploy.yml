@@ -1,0 +1,87 @@
+# Installs the central or one regional stack in Shared Services. Only by hand: these stacks are one for both
+# environments, so every run needs the owner's approval. The logs are public.
+name: infra-deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Stack to install
+        type: choice
+        options: [central, regional]
+        required: true
+      region:
+        description: Region of the regional stack (central is always us-east-2)
+        type: choice
+        options: [us-west-2, us-east-2, us-east-1]
+        default: us-west-2
+      execute:
+        description: Execute the changes (off shows them only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: infra-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: infra
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Mask private values
+        env:
+          ROLE_ARN: ${{ secrets.ROLE_ARN }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+          ORG_ID: ${{ secrets.ORG_ID }}
+          ORG_PATHS: ${{ secrets.ORG_PATHS }}
+          DEV_ACCOUNT_ID: ${{ secrets.DEV_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          mask() { if [[ -n $1 ]]; then printf '::add-mask::%s\n' "$1"; fi; }
+          for name in ROLE_ARN ALERT_EMAIL ORG_ID ORG_PATHS; do
+            if [[ -z ${!name} ]]; then echo "::error::The secret $name is missing"; exit 1; fi
+          done
+          mask "$(cut -d: -f5 <<<"$ROLE_ARN")"
+          mask "$DEV_ACCOUNT_ID"
+          mask "$ORG_ID"
+          IFS=',' read -ra paths <<<"$ORG_PATHS"
+          for path in "${paths[@]}"; do mask "$path"; done
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.ROLE_ARN }}
+          aws-region: us-east-2
+          mask-aws-account-id: true
+
+      - name: Show and apply the changes
+        env:
+          TARGET: ${{ inputs.target }}
+          REGION: ${{ inputs.region }}
+          EXECUTE: ${{ inputs.execute }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+          ORG_ID: ${{ secrets.ORG_ID }}
+          ORG_PATHS: ${{ secrets.ORG_PATHS }}
+          DEV_ACCOUNT_ID: ${{ secrets.DEV_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          organization=("OrganizationId=$ORG_ID" "OrganizationPaths=$ORG_PATHS")
+          if [[ $TARGET == central ]]; then
+            bash .github/scripts/deploy_stack.sh stk-useast2-cfnhooks-central-org us-east-2 \
+              templates/central.yaml org "AlertEmail=$ALERT_EMAIL" "${organization[@]}"
+          else
+            bash .github/scripts/deploy_stack.sh "stk-${REGION//-/}-cfnhooks-regional-org" "$REGION" \
+              templates/regional.yaml org "DevAccountId=$DEV_ACCOUNT_ID" "${organization[@]}"
+          fi
