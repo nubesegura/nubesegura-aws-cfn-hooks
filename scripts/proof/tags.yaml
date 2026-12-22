@@ -1,0 +1,99 @@
+# Eight empty resources, to read which of them receive the stack tags. None declares tags on purpose:
+# the five project tags are given as stack tags only. Nothing is retained and nothing is protected from deletion.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: CloudFormation hooks baseline - live test of stack tag inheritance
+
+Resources:
+  Bucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      BucketName: !Sub bckt-uswest2-cfnhooks-tags-${AWS::AccountId}-dev
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: /aws/lambda/fnc-uswest2-cfnhooks-tags-dev
+      RetentionInDays: 1
+
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: iamr-uswest2-cfnhooks-tags-dev
+      PermissionsBoundary: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/iamp-useast2-baseline-boundary-org
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+
+  Function:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: fnc-uswest2-cfnhooks-tags-dev
+      Runtime: python3.15
+      Architectures: [arm64]
+      MemorySize: 128
+      Handler: index.handler
+      Role: !GetAtt Role.Arn
+      LoggingConfig:
+        LogGroup: !Ref LogGroup
+      Code:
+        ZipFile: |
+          def handler(event, context):
+              return None
+
+  Parameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /cfnhooks/dev/test-tags
+      Type: String
+      Value: fake-value
+
+  Table:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TableName: tb-uswest2-cfnhooks-tags-dev
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: false
+      AttributeDefinitions:
+        - {AttributeName: pk, AttributeType: S}
+      KeySchema:
+        - {AttributeName: pk, KeyType: HASH}
+      SSESpecification:
+        SSEEnabled: true
+
+  Topic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: sns-uswest2-cfnhooks-tags-dev
+      KmsMasterKeyId: alias/aws/sns
+
+  Queue:
+    Type: AWS::SQS::Queue
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      QueueName: sqs-uswest2-cfnhooks-tags-dev
+      SqsManagedSseEnabled: true
