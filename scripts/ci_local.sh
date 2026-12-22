@@ -23,6 +23,7 @@ if [[ -f scripts/check_templates.sh ]]; then
 elif compgen -G 'templates/*.yaml' >/dev/null; then
   step cfn-lint templates/*.yaml
 fi
+step bash tests/workflows/test_check_organization.sh
 step python scripts/check_leaks.py
 
 printf '\nAll checks passed.\n'

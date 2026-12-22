@@ -5,7 +5,7 @@
 ## Context
 
 The organization standard separates dev and prod by branches. Here one code base serves both, and
-the StackSets deployer already releases to the Develop OU first and to the Prod OU after approval.
+the StackSets deployer already releases to the development accounts first and to the production accounts after approval.
 
 ## Decision
 

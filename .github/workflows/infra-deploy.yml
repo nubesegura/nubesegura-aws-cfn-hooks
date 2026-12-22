@@ -52,13 +52,23 @@ jobs:
           done
           mask "$(cut -d: -f5 <<<"$ROLE_ARN")"
           mask "$DEV_ACCOUNT_ID"
-          mask "$ORG_ID"
-          IFS=',' read -ra paths <<<"$ORG_PATHS"
-          for path in "${paths[@]}"; do mask "$path"; done
+          # Each path and each single ID, also of a malformed value: split at every separator, line by line.
+          for separators in ', \t\r' ',/ \t\r'; do
+            while IFS= read -r part; do
+              if [[ ${#part} -ge 4 ]]; then mask "$part"; fi
+            done < <(printf '%s\n%s\n' "$ORG_ID" "$ORG_PATHS" | tr "$separators" '\n')
+          done
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # Before any credentials: a wrong value stops the run here.
+      - name: Check the organization values
+        env:
+          ORG_ID: ${{ secrets.ORG_ID }}
+          ORG_PATHS: ${{ secrets.ORG_PATHS }}
+        run: bash .github/scripts/check_organization.sh
 
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
