@@ -98,13 +98,18 @@ def test_email_is_published() -> None:
 
 
 def test_clients_have_short_timeouts_and_one_attempt() -> None:
-    clients = aws_clients("us-west-2", "us-east-2")
+    clients = aws_clients("us-west-2", "us-east-2", "us-east-2")
 
-    for client, read in ((clients.ec2, 2), (clients.cloudformation, 2), (clients.sns, 1)):
+    for client, read in (
+        (clients.ec2, 2),
+        (clients.cloudformation, 2),
+        (clients.sns, 1),
+        (clients.dynamodb, 2),
+    ):
         config = client.meta.config
         assert (config.connect_timeout, config.read_timeout) == (1, read)
         assert config.retries["total_max_attempts"] == 1
-    assert clients.sns.meta.region_name == "us-east-2"
+    assert clients.sns.meta.region_name == clients.dynamodb.meta.region_name == "us-east-2"
 
 
 def test_system_clock_moves_forward() -> None:

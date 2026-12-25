@@ -20,7 +20,10 @@ class Clock(Protocol):
 
 class ExceptionStore(Protocol):
     def find(self, key: ExceptionKey) -> date | None:
-        """Return the expiry day of the exception with exactly this key."""
+        """Return the expiry day of the record with exactly this key, expired or not.
+
+        Raise when the store does not answer or the record cannot be read.
+        """
         ...
 
 

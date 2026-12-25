@@ -8,6 +8,7 @@ from cfnhooks.application.settings import Settings
 from cfnhooks.domain.modes import Env, Mode
 
 _TOPIC = re.compile(r"arn:aws[a-z-]*:sns:([a-z0-9-]+):[0-9]{12}:[A-Za-z0-9_-]{1,256}")
+_TABLE = re.compile(r"arn:aws[a-z-]*:dynamodb:([a-z0-9-]+):[0-9]{12}:table/[A-Za-z0-9_.-]{3,255}")
 _PORTAL = re.compile(r"https://[A-Za-z0-9._~/:-]+")
 
 
@@ -33,4 +34,11 @@ def topic(environ: Mapping[str, str]) -> tuple[str, str]:
     """Return the topic ARN and its Region, both empty when the value is not valid."""
     arn = environ.get("FINDINGS_TOPIC_ARN", "")
     match = _TOPIC.fullmatch(arn)
+    return (arn, match.group(1)) if match else ("", "")
+
+
+def exceptions_table(environ: Mapping[str, str]) -> tuple[str, str]:
+    """Return the table ARN and its Region, both empty when the value is not valid."""
+    arn = environ.get("EXCEPTIONS_TABLE_ARN", "")
+    match = _TABLE.fullmatch(arn)
     return (arn, match.group(1)) if match else ("", "")

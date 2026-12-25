@@ -20,8 +20,31 @@ ACCOUNT = "000000000000"
 STACK = "example-stack"
 STACK_ID = f"arn:aws:cloudformation:us-west-2:{ACCOUNT}:stack/{STACK}/1a2b"
 LAMBDA = "AWS::Lambda::Function"
+TABLE = "tb-example-exceptions"
+TABLE_ARN = f"arn:aws:dynamodb:us-east-2:{ACCOUNT}:table/{TABLE}"
 RESOURCE_WARN = Hook(Target.RESOURCE, HookRole.WARN)
 RESOURCE_BLOCK = Hook(Target.RESOURCE, HookRole.BLOCK)
+
+
+def create_exceptions_table(client: Any) -> None:
+    keys = ("account_id", "exception_key")
+    client.create_table(
+        TableName=TABLE,
+        KeySchema=[
+            {"AttributeName": n, "KeyType": t} for n, t in zip(keys, ("HASH", "RANGE"), strict=True)
+        ],
+        AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"} for n in keys],
+        BillingMode="PAY_PER_REQUEST",
+    )
+
+
+def put_exception(client: Any, key: ExceptionKey, expires_on: str) -> None:
+    values = {
+        "account_id": key.account_id,
+        "exception_key": key.sort_key,
+        "expires_on": expires_on,
+    }
+    client.put_item(TableName=TABLE, Item={name: {"S": value} for name, value in values.items()})
 
 
 class FakeClock:

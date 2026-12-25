@@ -10,15 +10,16 @@ from botocore.config import Config
 
 from cfnhooks.adapters.inbound.hook_event import handle
 from cfnhooks.adapters.outbound.aws_reads import AwsReads, AwsStacks
+from cfnhooks.adapters.outbound.dynamodb_exceptions import DynamoDbExceptions
 from cfnhooks.adapters.outbound.json_log import JsonLog
 from cfnhooks.adapters.outbound.no_exceptions import NoExceptions
 from cfnhooks.adapters.outbound.sns_notifier import SnsNotifier
 from cfnhooks.adapters.outbound.system_clock import SystemClock
 from cfnhooks.application.budget import Budget
 from cfnhooks.application.error_limit import ErrorEmailLimiter
-from cfnhooks.application.ports.ports import Clock
+from cfnhooks.application.ports.ports import Clock, ExceptionStore
 from cfnhooks.application.use_cases.evaluate import Engine
-from cfnhooks.config.settings import read_settings, topic
+from cfnhooks.config.settings import exceptions_table, read_settings, topic
 from cfnhooks.domain.registry import discover
 
 _CONNECT_SECONDS = 1
@@ -31,6 +32,7 @@ class Clients:
     ec2: Any
     cloudformation: Any
     sns: Any
+    dynamodb: Any
 
 
 def _client(service: str, region: str, read_seconds: int) -> Any:
@@ -42,11 +44,12 @@ def _client(service: str, region: str, read_seconds: int) -> Any:
     return boto3.client(service, region_name=region, config=config)
 
 
-def aws_clients(region: str, topic_region: str) -> Clients:
+def aws_clients(region: str, topic_region: str, table_region: str) -> Clients:
     return Clients(
         ec2=_client("ec2", region, _READ_SECONDS),
         cloudformation=_client("cloudformation", region, _READ_SECONDS),
         sns=_client("sns", topic_region or region, _EMAIL_READ_SECONDS),
+        dynamodb=_client("dynamodb", table_region or region, _READ_SECONDS),
     )
 
 
@@ -57,14 +60,21 @@ def build_handler(
     for name in ("boto3", "botocore", "urllib3"):
         logging.getLogger(name).setLevel(logging.CRITICAL)
     topic_arn, topic_region = topic(environ)
-    clients = clients or aws_clients(environ.get("AWS_REGION", ""), topic_region)
+    table_arn, table_region = exceptions_table(environ)
+    region = environ.get("AWS_REGION", "")
+    clients = clients or aws_clients(region, topic_region, table_region)
     clock = clock or SystemClock()
     budget = Budget(clock)
+    # A deployment without the table has no value. A value that is not valid is a table that
+    # does not answer: every finding then says so.
+    exceptions: ExceptionStore = NoExceptions()
+    if environ.get("EXCEPTIONS_TABLE_ARN"):
+        exceptions = DynamoDbExceptions(clients.dynamodb, table_arn, budget, clock)
     engine = Engine(
         settings=read_settings(environ),
         controls=discover(),
         reads=AwsReads(clients.ec2, budget, clock),
-        exceptions=NoExceptions(),
+        exceptions=exceptions,
         stacks=AwsStacks(clients.cloudformation, budget, clock),
         notifier=SnsNotifier(clients.sns, topic_arn),
         log=JsonLog(),

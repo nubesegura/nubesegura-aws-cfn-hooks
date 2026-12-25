@@ -30,3 +30,9 @@ class ExceptionKey:
     region: str
     stack_name: str
     logical_id: str | None
+
+    @property
+    def sort_key(self) -> str:
+        """Sort key in the table. "-" is never a logical ID and marks a complete stack."""
+        last = "-" if self.logical_id is None else self.logical_id
+        return "#".join((self.region, self.stack_name, self.control_id, last))

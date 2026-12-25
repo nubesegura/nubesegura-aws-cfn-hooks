@@ -92,9 +92,12 @@ class Engine:
         self._limiter = limiter
         self._clock = clock
         self._parents: dict[str, str | None] = {}
+        # Error class and AWS code of the failed table lookup of the current invocation.
+        self._table_failure: tuple[str, str] | None = None
 
     def evaluate(self, request: Request) -> Answer:
         self._budget.start()
+        self._table_failure = None
         subject = subject_of(request)
         judged, failures = self._select(request)
         findings: list[FindingResult] = []
@@ -197,24 +200,35 @@ class Engine:
         control_id = control.spec.control_id
         name, parent_unknown = self._exception_name(request, subject)
         key = ExceptionKey(control_id, request.account_id, request.region, name, request.logical_id)
-        expires: date | None = None
-        try:
-            expires = self._exceptions.find(key)
-        except Exception as error:
-            failures.append(Failure(Reason.EXCEPTIONS_TABLE, control_id))
-            self._write(
-                Event.NOT_EVALUATED,
-                subject,
-                control_id=control_id,
-                reason=Reason.EXCEPTIONS_TABLE,
-                error_class=type(error).__name__,
-            )
+        expires = self._find_exception(key, subject, failures)
         if expires and expires >= self._clock.now().date():
             self._write(Event.EXCEPTED, subject, control_id=control_id, expires_on=expires)
             return
         evidence = safe.shown(verdict.evidence, control.spec.evidence_pattern)
         findings.append(FindingResult(control.spec, evidence, parent_unknown))
         self._write(Event.FINDING, subject, control_id=control_id, evidence=evidence)
+
+    def _find_exception(
+        self, key: ExceptionKey, subject: Subject, failures: list[Failure]
+    ) -> date | None:
+        """Return the expiry day. After one failure the table is left alone: retries cost emails."""
+        if self._table_failure is None:
+            try:
+                return self._exceptions.find(key)
+            except Exception as error:
+                code = error.aws_code if isinstance(error, EvaluationError) else ""
+                self._table_failure = (type(error).__name__, code)
+        error_class, code = self._table_failure
+        failures.append(Failure(Reason.EXCEPTIONS_TABLE, key.control_id, code))
+        self._write(
+            Event.NOT_EVALUATED,
+            subject,
+            control_id=key.control_id,
+            reason=Reason.EXCEPTIONS_TABLE,
+            aws_code=code,
+            error_class=error_class,
+        )
+        return None
 
     def _exception_name(self, request: Request, subject: Subject) -> tuple[str, bool]:
         """Return the stack name used in exception keys and whether the parent is unknown."""
