@@ -45,6 +45,20 @@ class AccountReads(Protocol):
         """Return every route table of the VPC."""
         ...
 
+    def eks_standard_versions(self) -> frozenset[str]:
+        """Return the Kubernetes versions that EKS has in standard support."""
+        ...
+
+    def eks_cluster_version(self, name: str) -> str: ...
+
+    def bucket_exists(self, name: str) -> bool:
+        """Return True also for a bucket that exists and cannot be read."""
+        ...
+
+    def organization_web_acl(self) -> str:
+        """Return the ARN of the web ACL of the organization."""
+        ...
+
 
 @dataclass(frozen=True)
 class ControlSpec:

@@ -36,10 +36,12 @@ ARN = f"arn:aws:lambda:us-west-2:{ACCOUNT}:function:fnc-example"
 TOPIC = f"arn:aws:sns:us-east-2:{ACCOUNT}:example-topic"
 MARKER = "SENTINEL-7f3a"
 SUBNET_A, SUBNET_B = "subnet-0aaaaaaa", "subnet-0bbbbbbb"
+PARAMETER = "/example/web-acl-arn"
+WEB_ACL = f"arn:aws:wafv2:us-east-1:{ACCOUNT}:global/webacl/example-org/1a2b"
 
 
 class Fakes:
-    """EC2, CloudFormation and SNS; every call costs `seconds` of the simulated clock."""
+    """The AWS services; every call costs `seconds` of the simulated clock."""
 
     def __init__(self) -> None:
         self.clock = FakeClock()
@@ -51,6 +53,10 @@ class Fakes:
         self.emails: list[dict[str, Any]] = []
         self.template: object = {"Resources": {}}
         self.processed: object = {"Resources": {}}
+        self.cluster_version = "1.31"
+        self.buckets: dict[str, int] = {}
+        self.web_acl = WEB_ACL
+        self.parameters: list[str] = []
 
     def _call(self, name: str) -> None:
         self.calls.append(name)
@@ -83,6 +89,44 @@ class Fakes:
         self._call("get_template")
         return {"TemplateBody": self.processed}
 
+    def describe_cluster_versions(self, **_: Any) -> dict[str, Any]:
+        self._call("eks")
+        standard = {"clusterVersion": "1.31", "versionStatus": "STANDARD_SUPPORT"}
+        return {"clusterVersions": [standard]}
+
+    def describe_cluster(self, name: str) -> dict[str, Any]:
+        self._call("eks")
+        return {"cluster": {"name": name, "version": self.cluster_version}}
+
+    def head_bucket(self, Bucket: str) -> dict[str, Any]:  # noqa: N803
+        self._call("head_bucket")
+        metadata = {"HTTPStatusCode": self.buckets.get(Bucket, 200)}
+        if metadata["HTTPStatusCode"] == 200:
+            return {"ResponseMetadata": metadata}
+        response: Any = {"Error": {}, "ResponseMetadata": metadata}
+        raise ClientError(response, "HeadBucket")
+
+    def get_parameter(self, Name: str) -> dict[str, Any]:  # noqa: N803
+        self._call("ssm")
+        self.parameters.append(Name)
+        return {"Parameter": {"Value": self.web_acl}}
+
+    def clients(self, **changes: Any) -> Clients:
+        meta = SimpleNamespace(region_name="us-west-2")
+        bucket_client = SimpleNamespace(head_bucket=self.head_bucket, meta=meta)
+        clients = Clients(
+            ec2=self,
+            rds=self,
+            eks=self,
+            s3=lambda _: bucket_client,
+            ssm=self,
+            cloudformation=self,
+            sns=self,
+            dynamodb=self,
+            fetch=self.fetch,
+        )
+        return replace(clients, **changes)
+
     def fetch(self, url: str, budget: object) -> bytes:
         self._call("s3")
         return json.dumps({"template": self.template, "previousTemplate": self.template}).encode()
@@ -101,6 +145,7 @@ def environment(**changes: str) -> dict[str, str]:
         "EXCEPTIONS_TABLE_ARN": "",
         "PORTAL_URL": "",
         "AWS_REGION": "us-west-2",
+        "WEB_ACL_PARAMETER": PARAMETER,
     } | changes
 
 
@@ -127,9 +172,7 @@ def event(
 def run(
     fakes: Fakes, payload: Any, env: dict[str, str] | None = None, arn: str = ARN
 ) -> dict[str, Any]:
-    clients = Clients(
-        ec2=fakes, rds=fakes, cloudformation=fakes, sns=fakes, dynamodb=fakes, fetch=fakes.fetch
-    )
+    clients = fakes.clients()
     handler = build_handler(env or environment(), clients=clients, clock=fakes.clock)
     return handler(payload, SimpleNamespace(invoked_function_arn=arn))
 
@@ -392,6 +435,146 @@ def test_policy_and_database_controls_never_show_the_sentinel(
     assert all(MARKER not in text for text in everything)
 
 
+CONTROLS = (
+    "SC-AWS-EKS-002",
+    "SC-AWS-EKS-003",
+    "SC-AWS-CLOUDFRONT-002",
+    "SC-AWS-CLOUDFRONT-003",
+)
+
+
+def resource_event(kind: str, properties: dict[str, Any]) -> dict[str, Any]:
+    model = {"resourceProperties": properties, "previousResourceProperties": properties}
+    return event(targetType=kind, targetModel=model)
+
+
+def distribution_event(*buckets: str, **config: Any) -> dict[str, Any]:
+    origins = [{"Id": MARKER, "DomainName": f"{b}.s3.amazonaws.com"} for b in buckets]
+    custom = {"Id": MARKER, "DomainName": f"{MARKER}.example.com", "OriginPath": MARKER}
+    config = {"Origins": [*origins, custom], "Comment": MARKER} | config
+    return resource_event("AWS::CloudFront::Distribution", {"DistributionConfig": config})
+
+
+def cluster_event(version: object = "1.29") -> dict[str, Any]:
+    properties = {"Version": version, "Name": MARKER, "RoleArn": MARKER}
+    return resource_event("AWS::EKS::Cluster", properties)
+
+
+def nodegroup_event(**properties: Any) -> dict[str, Any]:
+    named = {"ClusterName": "example-cluster", "Labels": {"a": MARKER}, "NodeRole": MARKER}
+    return resource_event("AWS::EKS::Nodegroup", named | properties)
+
+
+def controls_environment(env: str = "dev", **changes: str) -> dict[str, str]:
+    modes = json.dumps(dict.fromkeys(CONTROLS, "WARN"))
+    return environment(MODES=modes, ENV_TYPE=env, **changes)
+
+
+@pytest.mark.parametrize(
+    ("payload", "failing", "expected"),
+    [
+        (cluster_event(), "", "Evidence: 1.29."),
+        (cluster_event(MARKER), "", "COULD NOT EVALUATE SC-AWS-EKS-002: TEMPLATE"),
+        (cluster_event(), "eks", "COULD NOT EVALUATE SC-AWS-EKS-002: AWS_ERROR"),
+        (nodegroup_event(), "", "Evidence: 1.29."),
+        (nodegroup_event(Version=MARKER), "", "COULD NOT EVALUATE SC-AWS-EKS-003: TEMPLATE"),
+        (nodegroup_event(), "eks", "COULD NOT EVALUATE SC-AWS-EKS-003: AWS_ERROR"),
+        (distribution_event("gone"), "", "Evidence: gone."),
+        (
+            distribution_event(f"{MARKER}_"),
+            "",
+            "COULD NOT EVALUATE SC-AWS-CLOUDFRONT-002: TEMPLATE",
+        ),
+        (
+            distribution_event("gone"),
+            "head_bucket",
+            "COULD NOT EVALUATE SC-AWS-CLOUDFRONT-002: AWS_ERROR",
+        ),
+        (distribution_event(), "", "Evidence: web ACL missing."),
+        (distribution_event(WebACLId=f"{WEB_ACL}x"), "", "Evidence: web ACL different."),
+        (
+            distribution_event(WebACLId=f"{{{{{MARKER}}}}}"),
+            "",
+            "COULD NOT EVALUATE SC-AWS-CLOUDFRONT-003: TEMPLATE",
+        ),
+        (
+            distribution_event(WebACLId=WEB_ACL),
+            "ssm",
+            "COULD NOT EVALUATE SC-AWS-CLOUDFRONT-003: AWS_ERROR",
+        ),
+    ],
+)
+def test_eks_and_cloudfront_controls_never_show_the_sentinel(
+    payload: dict[str, Any],
+    failing: str,
+    expected: str,
+    capfd: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    fakes = Fakes()
+    fakes.cluster_version = "1.29"
+    fakes.buckets = {"gone": 404}
+    if failing:
+        error = {"Error": {"Code": f"Bad {MARKER}", "Message": MARKER}}
+        fakes.errors = {failing: ClientError(error, "Read")}
+
+    answer = run(fakes, payload, controls_environment("prod"))
+
+    assert expected in answer["message"] and fakes.emails
+    captured = capfd.readouterr()
+    everything = [captured.out, captured.err, caplog.text, repr(answer), repr(fakes.emails)]
+    assert all(MARKER not in text for text in everything)
+
+
+def test_compliant_distribution_reads_the_configured_parameter() -> None:
+    fakes = Fakes()
+    payload = distribution_event("assets", "assets", WebACLId=WEB_ACL)
+
+    answer = run(fakes, payload, controls_environment("prod"))
+
+    assert answer["hookStatus"] == "SUCCESS" and not fakes.emails
+    assert fakes.calls == ["head_bucket", "ssm"] and fakes.parameters == [PARAMETER]
+
+
+def test_web_acl_is_not_judged_in_dev() -> None:
+    fakes = Fakes()
+
+    answer = run(fakes, distribution_event(), controls_environment("dev"))
+
+    assert answer["hookStatus"] == "SUCCESS" and not fakes.emails and "ssm" not in fakes.calls
+
+
+@pytest.mark.parametrize("name", ["", "not a name"])
+def test_without_the_parameter_name_the_web_acl_could_not_be_judged(name: str) -> None:
+    fakes = Fakes()
+
+    answer = run(
+        fakes,
+        distribution_event(WebACLId=WEB_ACL),
+        controls_environment("prod", WEB_ACL_PARAMETER=name),
+    )
+
+    assert "SC-AWS-CLOUDFRONT-003: CONFIG" in answer["message"] and "ssm" not in fakes.calls
+
+
+@pytest.mark.parametrize("silent", [True, False])
+def test_many_origins_and_the_parameter_still_answer_within_20_seconds(silent: bool) -> None:
+    fakes = Fakes()
+    fakes.seconds = 3.0
+    if silent:
+        fakes.errors = {name: timeout_error() for name in ("head_bucket", "ssm", "sns")}
+    fakes.buckets = {"bucket-00": 404}
+    buckets = [f"bucket-{number:02}" for number in range(25)]
+
+    answer = run(fakes, distribution_event(*buckets), controls_environment("prod"))
+
+    assert fakes.clock.monotonic() <= 20 and "SC-AWS-CLOUDFRONT-003" in answer["message"]
+    # What was found before the deadline is still reported.
+    assert ("Evidence: bucket-00." in answer["message"]) is not silent
+    assert ("SC-AWS-CLOUDFRONT-002: AWS_ERROR" in answer["message"]) is silent
+
+
 def test_the_log_never_carries_the_modes(capfd: pytest.CaptureFixture[str]) -> None:
     run(Fakes(), event())
 
@@ -443,7 +626,7 @@ def key(stack_name: str = STACK) -> ExceptionKey:
 
 
 def run_with_table(fakes: Fakes, dynamodb: Any, stack: str = STACK) -> dict[str, Any]:
-    clients = Clients(ec2=fakes, rds=fakes, cloudformation=fakes, sns=fakes, dynamodb=dynamodb)
+    clients = fakes.clients(dynamodb=dynamodb)
     env = environment(EXCEPTIONS_TABLE_ARN=TABLE_ARN)
     handler = build_handler(env, clients=clients, clock=fakes.clock)
     payload = event(stack_id=STACK_ID.replace(STACK, stack))
@@ -525,7 +708,7 @@ def run_two_findings(
     monkeypatch.setattr(container, "discover", lambda: controls)
     modes = json.dumps({c.spec.control_id: "WARN" for c in controls})
     env = environment(MODES=modes, EXCEPTIONS_TABLE_ARN=TABLE_ARN)
-    clients = Clients(ec2=fakes, rds=fakes, cloudformation=fakes, sns=fakes, dynamodb=dynamodb)
+    clients = fakes.clients(dynamodb=dynamodb)
     handler = build_handler(env, clients=clients, clock=fakes.clock)
     return handler(event(), SimpleNamespace(invoked_function_arn=ARN))
 
@@ -550,9 +733,7 @@ def test_silent_table_is_asked_once_per_invocation_and_every_email_goes_out(
 def test_the_next_invocation_asks_the_table_again() -> None:
     rig_fakes = Fakes()
     table = SilentTable(rig_fakes)
-    clients = Clients(
-        ec2=rig_fakes, rds=rig_fakes, cloudformation=rig_fakes, sns=rig_fakes, dynamodb=table
-    )
+    clients = rig_fakes.clients(dynamodb=table)
     env = environment(EXCEPTIONS_TABLE_ARN=TABLE_ARN)
     handler = build_handler(env, clients=clients, clock=rig_fakes.clock)
 
@@ -686,9 +867,7 @@ def test_nested_stack_is_judged_at_the_root() -> None:
 def test_stack_tags_are_read_again_in_the_next_operation() -> None:
     fakes = Fakes()
     fakes.template = buckets(1)
-    clients = Clients(
-        ec2=fakes, rds=fakes, cloudformation=fakes, sns=fakes, dynamodb=fakes, fetch=fakes.fetch
-    )
+    clients = fakes.clients()
     handler = build_handler(environment(MODES=TAG_MODES), clients=clients, clock=fakes.clock)
     context = SimpleNamespace(invoked_function_arn=ARN)
 
@@ -730,9 +909,7 @@ def test_exception_covers_the_complete_stack(table: Any, excepted: list[str]) ->
         put_exception(table, record, "2026-06-30")
     fakes = Fakes()
     fakes.template = buckets(3)
-    clients = Clients(
-        ec2=fakes, rds=fakes, cloudformation=fakes, sns=fakes, dynamodb=table, fetch=fakes.fetch
-    )
+    clients = fakes.clients(dynamodb=table)
     env = environment(MODES=TAG_MODES, EXCEPTIONS_TABLE_ARN=TABLE_ARN)
 
     handler = build_handler(env, clients=clients, clock=fakes.clock)

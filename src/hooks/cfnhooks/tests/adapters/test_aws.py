@@ -4,6 +4,7 @@ from typing import Any
 
 import boto3
 import pytest
+from botocore.awsrequest import AWSResponse
 from botocore.exceptions import ClientError, ReadTimeoutError
 from fakes import FakeClock
 from moto import mock_aws
@@ -23,9 +24,21 @@ def fake_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(name, "fake")
 
 
-def reads(client: Any, rds: Any = None) -> AwsReads:
+WEB_ACL_PARAMETER = "/example/web-acl-arn"
+WEB_ACL = "arn:aws:wafv2:us-east-1:000000000000:global/webacl/example-org/1a2b"
+
+
+def reads(client: Any, rds: Any = None, **other: Any) -> AwsReads:
     clock = FakeClock()
-    return AwsReads(client, rds, Budget(clock), clock)
+    clients: dict[str, Any] = {"eks": None, "s3": None, "ssm": None} | other
+    return AwsReads(
+        client,
+        rds,
+        budget=Budget(clock),
+        clock=clock,
+        web_acl_parameter=WEB_ACL_PARAMETER,
+        **clients,
+    )
 
 
 def test_subnet_zones() -> None:
@@ -210,11 +223,18 @@ def test_clients_have_short_timeouts_and_one_attempt() -> None:
         (clients.cloudformation, 2),
         (clients.sns, 1),
         (clients.dynamodb, 2),
+        (clients.eks, 2),
+        (clients.ssm, 2),
+        (clients.s3(""), 2),
+        (clients.s3("us-east-1"), 2),
     ):
         config = client.meta.config
         assert (config.connect_timeout, config.read_timeout) == (1, read)
         assert config.retries["total_max_attempts"] == 1
     assert clients.sns.meta.region_name == clients.dynamodb.meta.region_name == "us-east-2"
+    # The web ACL parameter is global, the rest is of the Region of the function.
+    assert clients.ssm.meta.region_name == clients.s3("us-east-1").meta.region_name == "us-east-1"
+    assert clients.eks.meta.region_name == clients.s3("").meta.region_name == "us-west-2"
 
 
 def test_system_clock_moves_forward() -> None:
@@ -222,3 +242,185 @@ def test_system_clock_moves_forward() -> None:
     first = clock.monotonic()
     clock.sleep(0.001)
     assert clock.monotonic() > first and clock.now().tzinfo is not None
+
+
+class Versions:
+    """EKS with two pages; only the standard ones may come out."""
+
+    def __init__(self, *pages: list[dict[str, str]]) -> None:
+        self.pages = list(pages)
+        self.requests: list[dict[str, Any]] = []
+
+    def describe_cluster_versions(self, **request: Any) -> dict[str, Any]:
+        self.requests.append(request)
+        number = int(request.get("nextToken", 0))
+        page: dict[str, Any] = {"clusterVersions": self.pages[number]}
+        if number + 1 < len(self.pages):
+            page["nextToken"] = str(number + 1)
+        return page
+
+
+def version(number: str, status: str = "STANDARD_SUPPORT", kind: str = "eks") -> dict[str, str]:
+    return {"clusterVersion": number, "versionStatus": status, "clusterType": kind}
+
+
+def test_standard_versions_of_every_page() -> None:
+    eks = Versions(
+        [version("1.31"), version("1.28", "EXTENDED_SUPPORT")],
+        [version("1.30"), version("1.27", kind="eks-local-outpost")],
+    )
+
+    assert reads(None, eks=eks).eks_standard_versions() == {"1.30", "1.31"}
+    assert eks.requests == [
+        {"versionStatus": "STANDARD_SUPPORT"},
+        {"versionStatus": "STANDARD_SUPPORT", "nextToken": "1"},
+    ]
+
+
+def test_no_version_in_support_is_not_believed() -> None:
+    with pytest.raises(EvaluationError) as raised:
+        reads(None, eks=Versions([])).eks_standard_versions()
+
+    assert raised.value.reason is Reason.AWS_ERROR
+
+
+def test_version_pages_without_end_stop() -> None:
+    eks = Versions(*[[version("1.31")]] * 100)
+
+    with pytest.raises(EvaluationError):
+        reads(None, eks=eks).eks_standard_versions()
+
+    assert len(eks.requests) == 20
+
+
+def test_cluster_version() -> None:
+    with mock_aws():
+        eks = boto3.client("eks", region_name="us-west-2")
+        eks.create_cluster(
+            name="example-cluster",
+            version="1.30",
+            roleArn="arn:aws:iam::000000000000:role/example",
+            resourcesVpcConfig={},
+        )
+        adapter = reads(None, eks=eks)
+
+        assert adapter.eks_cluster_version("example-cluster") == "1.30"
+        with pytest.raises(EvaluationError) as raised:
+            adapter.eks_cluster_version("not-yet-created")
+
+    assert raised.value.aws_code == "ResourceNotFoundException"
+
+
+class S3Network:
+    """A real S3 client whose requests are answered here, by the Region they go to."""
+
+    def __init__(self, answers: dict[str, tuple[int, str]]) -> None:
+        self.answers = answers
+        self.urls: list[str] = []
+
+        self.factory = aws_clients("us-west-2", "us-east-2", "us-east-2").s3
+        self.built: set[str] = set()
+
+    def client(self, region: str) -> Any:
+        """The client of the composition root, so that its settings are tested too."""
+        client = self.factory(region)
+        if region not in self.built:
+            self.built.add(region)
+            client.meta.events.register("before-send.s3", self._answer(region or "us-west-2"))
+        return client
+
+    def _answer(self, region: str) -> Any:
+        def send(request: Any, **_: Any) -> Any:
+            self.urls.append(request.url)
+            status, header = self.answers[region]
+            headers = {"x-amz-bucket-region": header} if header else {}
+            return AWSResponse(request.url, status, headers, _Empty())
+
+        return send
+
+
+class _Empty:
+    def stream(self) -> Any:
+        yield b""
+
+
+@pytest.mark.parametrize(
+    ("answers", "exists", "requests"),
+    [
+        ({"us-west-2": (200, "us-west-2")}, True, 1),
+        ({"us-west-2": (403, "")}, True, 1),
+        ({"us-west-2": (404, "")}, False, 1),
+        # The bucket is in another Region: the answer of that Region counts.
+        ({"us-west-2": (301, "us-east-1"), "us-east-1": (200, "us-east-1")}, True, 2),
+        ({"us-west-2": (301, "us-east-1"), "us-east-1": (403, "us-east-1")}, True, 2),
+        ({"us-west-2": (400, "us-east-1"), "us-east-1": (404, "")}, False, 2),
+    ],
+)
+def test_bucket_exists(answers: dict[str, tuple[int, str]], exists: bool, requests: int) -> None:
+    network = S3Network(answers)
+
+    assert reads(None, s3=network.client).bucket_exists("assets") is exists
+    assert len(network.urls) == requests
+
+
+@pytest.mark.parametrize(
+    ("answers", "code", "requests"),
+    [
+        # A redirect that leads nowhere says nothing.
+        ({"us-west-2": (301, "")}, "301", 1),
+        ({"us-west-2": (301, "us-west-2")}, "301", 1),
+        ({"us-west-2": (301, "not a region")}, "301", 1),
+        ({"us-west-2": (301, "us-east-1"), "us-east-1": (301, "us-west-2")}, "301", 2),
+        ({"us-west-2": (400, "")}, "400", 1),
+        ({"us-west-2": (409, "")}, "409", 1),
+        ({"us-west-2": (503, "")}, "503", 3),
+    ],
+)
+def test_bucket_that_could_not_be_checked(
+    answers: dict[str, tuple[int, str]], code: str, requests: int
+) -> None:
+    network = S3Network(answers)
+
+    with pytest.raises(EvaluationError) as raised:
+        reads(None, s3=network.client).bucket_exists("assets")
+
+    assert raised.value.aws_code == code and len(network.urls) == requests
+
+
+def test_bucket_with_dots_is_asked_by_path() -> None:
+    network = S3Network({"us-west-2": (404, "")})
+
+    reads(None, s3=network.client).bucket_exists("www.example.com")
+
+    assert network.urls == ["https://s3.us-west-2.amazonaws.com/www.example.com"]
+
+
+def web_acl_reads(value: str | None, kind: str = "String") -> str:
+    with mock_aws():
+        ssm = boto3.client("ssm", region_name="us-east-1")
+        if value is not None:
+            ssm.put_parameter(Name=WEB_ACL_PARAMETER, Value=value, Type=kind)
+        return reads(None, ssm=ssm).organization_web_acl()
+
+
+def test_web_acl_of_the_organization_is_read_from_the_parameter() -> None:
+    assert web_acl_reads(WEB_ACL) == WEB_ACL
+
+
+@pytest.mark.parametrize(
+    ("value", "kind", "reason"),
+    [
+        (None, "String", Reason.AWS_ERROR),
+        ("none", "String", Reason.CONFIG),
+        (WEB_ACL.replace("us-east-1", "us-west-2"), "String", Reason.CONFIG),
+        # Not decrypted: the value is not an ARN.
+        (WEB_ACL, "SecureString", Reason.CONFIG),
+    ],
+)
+def test_parameter_that_does_not_give_a_web_acl(
+    value: str | None, kind: str, reason: Reason
+) -> None:
+    with pytest.raises(EvaluationError) as raised:
+        web_acl_reads(value, kind)
+
+    assert raised.value.reason is reason

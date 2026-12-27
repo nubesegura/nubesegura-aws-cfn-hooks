@@ -1,0 +1,53 @@
+{
+  "schema_version": "0.3",
+  "id": "SC-AWS-CLOUDFRONT-003",
+  "title": "CloudFront distributions should have the web ACL of the organization",
+  "description": "Checks in prod that DistributionConfig.WebACLId is the web ACL that the organization publishes in the SSM parameter of the account, in us-east-1. Without WebACLId, the AWS default of no web ACL, the finding says it is missing; another value says it is different. A parameter that cannot be read or does not hold a global web ACL could not be evaluated. Not evaluated in dev.",
+  "prevents": "A distribution open to the internet without the rules of the organization in front of it.",
+  "engines": [
+    "hook"
+  ],
+  "environments": [
+    "prod"
+  ],
+  "regions": [
+    "us-east-1",
+    "us-east-2",
+    "us-west-2"
+  ],
+  "mode": {},
+  "security_hub": {
+    "control": "CloudFront.6",
+    "severity": "MEDIUM"
+  },
+  "coverage": {
+    "cloudformation": true,
+    "terraform": false
+  },
+  "resources": {
+    "cloudformation": {
+      "type": "AWS::CloudFront::Distribution",
+      "logical_id": "ExampleDistribution",
+      "required_properties": [
+        "DistributionConfig.WebACLId"
+      ]
+    },
+    "terraform": {
+      "type": "aws_cloudfront_distribution",
+      "logical_id": "example",
+      "required_properties": [
+        "web_acl_id"
+      ]
+    }
+  },
+  "examples": {
+    "cloudformation": {
+      "compliant": "ExampleDistribution:\n  Type: AWS::CloudFront::Distribution\n  Properties:\n    DistributionConfig:\n      WebACLId: !Ref OrganizationWebAclArn",
+      "non_compliant": "ExampleDistribution:\n  Type: AWS::CloudFront::Distribution\n  Properties:\n    DistributionConfig:\n      Comment: without a web ACL"
+    },
+    "terraform": {
+      "compliant": "resource \"aws_cloudfront_distribution\" \"example\" {\n  web_acl_id = var.organization_web_acl_arn\n}",
+      "non_compliant": "resource \"aws_cloudfront_distribution\" \"example\" {\n  comment = \"without a web ACL\"\n}"
+    }
+  }
+}

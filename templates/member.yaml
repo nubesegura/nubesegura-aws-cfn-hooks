@@ -182,6 +182,23 @@ Resources:
                 Effect: Allow
                 Action: [rds:DescribeDBSubnetGroups, rds:DescribeDBClusters]
                 Resource: "*"
+              # EKS.2 and EKS.9. The versions call has no resource-level permission.
+              - Sid: ReadClusterVersions
+                Effect: Allow
+                Action: eks:DescribeClusterVersions
+                Resource: "*"
+              - Sid: ReadClusters
+                Effect: Allow
+                Action: eks:DescribeCluster
+                Resource: !Sub arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/*
+              # CloudFront.6, judged in prod only: the web ACL of the organization.
+              - !If
+                - IsProd
+                - Sid: ReadWebAclParameter
+                  Effect: Allow
+                  Action: ssm:GetParameter
+                  Resource: !Sub arn:${AWS::Partition}:ssm:us-east-1:${AWS::AccountId}:parameter/addons/org/waf/web-acl-arn
+                - !Ref AWS::NoValue
               - Sid: PublishFindings
                 Effect: Allow
                 Action: sns:Publish

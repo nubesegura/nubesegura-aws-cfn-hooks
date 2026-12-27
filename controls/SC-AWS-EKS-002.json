@@ -1,0 +1,56 @@
+{
+  "schema_version": "0.3",
+  "id": "SC-AWS-EKS-002",
+  "title": "EKS clusters should run a Kubernetes version in standard support",
+  "description": "Checks that the Version of a cluster is one that EKS lists in standard support at the moment of the operation (DescribeClusterVersions). A cluster without Version is compliant: EKS creates it with its default version, and an update keeps the version it has, which is not read. A version that is not written as major.minor, a number with a single decimal (1.30 and 1.3 are the same number) and a local cluster of an Outpost could not be evaluated.",
+  "prevents": "A cluster that stays on a version without the regular patches of EKS.",
+  "engines": [
+    "hook"
+  ],
+  "environments": [
+    "dev",
+    "prod"
+  ],
+  "regions": [
+    "us-east-1",
+    "us-east-2",
+    "us-west-2"
+  ],
+  "mode": {
+    "dev": "WARN"
+  },
+  "security_hub": {
+    "control": "EKS.2",
+    "severity": "HIGH"
+  },
+  "coverage": {
+    "cloudformation": true,
+    "terraform": false
+  },
+  "resources": {
+    "cloudformation": {
+      "type": "AWS::EKS::Cluster",
+      "logical_id": "ExampleCluster",
+      "required_properties": [
+        "Version"
+      ]
+    },
+    "terraform": {
+      "type": "aws_eks_cluster",
+      "logical_id": "example",
+      "required_properties": [
+        "version"
+      ]
+    }
+  },
+  "examples": {
+    "cloudformation": {
+      "compliant": "ExampleCluster:\n  Type: AWS::EKS::Cluster\n  Properties:\n    Version: '<version in standard support>'",
+      "non_compliant": "ExampleCluster:\n  Type: AWS::EKS::Cluster\n  Properties:\n    Version: '<version out of standard support>'"
+    },
+    "terraform": {
+      "compliant": "resource \"aws_eks_cluster\" \"example\" {\n  version = \"<version in standard support>\"\n}",
+      "non_compliant": "resource \"aws_eks_cluster\" \"example\" {\n  version = \"<version out of standard support>\"\n}"
+    }
+  }
+}

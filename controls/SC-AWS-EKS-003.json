@@ -1,0 +1,56 @@
+{
+  "schema_version": "0.3",
+  "id": "SC-AWS-EKS-003",
+  "title": "EKS node groups should run a Kubernetes version in standard support",
+  "description": "Checks that the Version of a managed node group is in standard support. ReleaseVersion is not read: a node group without Version is judged by the version of the cluster named in ClusterName. Without Version, with AmiType CUSTOM or with a LaunchTemplate and no AmiType, a cluster in standard support could not be evaluated because the AMI may be older, and a cluster out of support is a finding. An update does not upgrade a node group without Version, so a node group older than its cluster is not seen. A cluster that does not exist yet or cannot be read could not be evaluated.",
+  "prevents": "Worker nodes that stay on a version without the regular patches of EKS.",
+  "engines": [
+    "hook"
+  ],
+  "environments": [
+    "dev",
+    "prod"
+  ],
+  "regions": [
+    "us-east-1",
+    "us-east-2",
+    "us-west-2"
+  ],
+  "mode": {
+    "dev": "WARN"
+  },
+  "security_hub": {
+    "control": "EKS.9",
+    "severity": "HIGH"
+  },
+  "coverage": {
+    "cloudformation": true,
+    "terraform": false
+  },
+  "resources": {
+    "cloudformation": {
+      "type": "AWS::EKS::Nodegroup",
+      "logical_id": "ExampleNodegroup",
+      "required_properties": [
+        "ClusterName"
+      ]
+    },
+    "terraform": {
+      "type": "aws_eks_node_group",
+      "logical_id": "example",
+      "required_properties": [
+        "cluster_name"
+      ]
+    }
+  },
+  "examples": {
+    "cloudformation": {
+      "compliant": "ExampleNodegroup:\n  Type: AWS::EKS::Nodegroup\n  Properties:\n    ClusterName: !Ref ExampleCluster\n    Version: '<version in standard support>'",
+      "non_compliant": "ExampleNodegroup:\n  Type: AWS::EKS::Nodegroup\n  Properties:\n    ClusterName: !Ref ExampleCluster\n    Version: '<version out of standard support>'"
+    },
+    "terraform": {
+      "compliant": "resource \"aws_eks_node_group\" \"example\" {\n  version = \"<version in standard support>\"\n}",
+      "non_compliant": "resource \"aws_eks_node_group\" \"example\" {\n  version = \"<version out of standard support>\"\n}"
+    }
+  }
+}
