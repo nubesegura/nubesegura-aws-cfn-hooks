@@ -54,6 +54,8 @@ class Event(StrEnum):
     EXCEPTED = "excepted"
     NOT_EVALUATED = "could_not_evaluate"
     PARENT_UNKNOWN = "parent_unknown"
+    JUDGED_AT_ROOT = "judged_at_root"
+    VALUE_NOT_RESOLVED = "value_not_resolved"
     EMAIL_SENT = "email_sent"
     EMAIL_SUPPRESSED = "email_suppressed"
     EMAIL_FAILED = "email_failed"
@@ -84,3 +86,5 @@ class LogEntry:
     attempt: int = 1
     duration_ms: int = 0
     suppressed: int = 0
+    # Logical IDs of a stack check, already checked against the allowed characters.
+    resources: tuple[str, ...] = ()

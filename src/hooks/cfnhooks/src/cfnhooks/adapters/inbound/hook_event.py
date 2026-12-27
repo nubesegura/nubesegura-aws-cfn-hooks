@@ -57,6 +57,7 @@ def to_request(event: object, function_arn: str) -> Request:
         resource_type=resource_type,
         properties=_properties(_mapping(request.get("targetModel")).get("resourceProperties")),
         attempt=attempt if isinstance(attempt, int) else 1,
+        template_url=_text(request.get("payload")),
     )
 
 

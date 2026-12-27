@@ -6,7 +6,9 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 lint() {
-  if command -v cfn-lint >/dev/null; then cfn-lint "$@"; else uvx cfn-lint==1.61.0 "$@"; fi
+  if command -v cfn-lint >/dev/null; then cfn-lint "$@"; else
+    uvx "$(grep -o '^cfn-lint==[0-9.]*' "$root/requirements-dev.lock")" "$@"
+  fi
 }
 
 fresh() {
@@ -36,6 +38,51 @@ expect "ModeRds003: dev with FAIL" '/Assert: !Equals \[!Ref ModeRds003, WARN\]/,
 expect "over 51200 bytes" "\$a # $(printf 'x%.0s' {1..52000})"
 
 expect "do not match" '/^  PackageHash:$/,/Default:/s/Default: ".*"/Default: "1111111111111111111111111111111111111111111111111111111111111111"/'
+
+# The tag controls change mode together. Evaluates the !Equals conditions and assertions of Rules.
+fresh
+python3 -B - "$work/templates/member.yaml" <<'PY'
+import re, sys
+
+rules = re.search(r"(?ms)^Rules:\n(.*?)^(?=\S)", open(sys.argv[1], encoding="utf-8").read())[1]
+equals = r"!Equals \[(!Ref \w+|\w+), (!Ref \w+|\w+)\]"
+
+# Any other way of writing a condition or an assertion fails, so none is silently ignored.
+placeholder = '- Assert: !Not [!Equals [!Ref PackageHash, "' + "0" * 64 + '"]]'
+unread = [
+    line.strip()
+    for line in rules.splitlines()
+    if re.search(r"(RuleCondition|Assert)[\"' ]*:", line)
+    and not re.fullmatch(r" *(- Assert|RuleCondition): " + equals, line)
+    and line.strip() != placeholder
+]
+if unread:
+    sys.exit(f"FAIL: the rule test cannot read {unread}")
+
+
+def accepted(env, first, second):
+    values = {"!Ref EnvType": env, "!Ref ModeTag001": first, "!Ref ModeTag002": second}
+    # The other modes stay in WARN.
+    holds = lambda pair: len({values.get(w, "WARN" if w[0] == "!" else w) for w in pair}) == 1
+    for rule in re.split(r"(?m)^  (?=\w+:$)", rules):
+        condition = re.search("RuleCondition: " + equals, rule)
+        if condition and not holds(condition.groups()):
+            continue
+        if not all(map(holds, re.findall("Assert: " + equals, rule))):
+            return False
+    return True
+
+
+cases = {
+    ("dev", "WARN", "WARN"): True,
+    ("prod", "WARN", "WARN"): True,
+    ("prod", "FAIL", "FAIL"): True,
+    ("prod", "FAIL", "WARN"): False,
+    ("prod", "WARN", "FAIL"): False,
+}
+wrong = [case for case, expected in cases.items() if accepted(*case) is not expected]
+sys.exit(f"FAIL: wrong verdict of Rules for {wrong}" if wrong else 0)
+PY
 
 # The dev workflow must pass the package hashes.
 fresh

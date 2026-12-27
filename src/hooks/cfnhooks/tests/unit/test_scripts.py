@@ -11,6 +11,7 @@ import pytest
 
 import check_catalog
 import check_leaks
+import generate_tag_types
 
 RECORDS = Path(__file__).parents[5] / "controls"
 NAME = "SC-AWS-LAMBDA-002.json"
@@ -124,3 +125,16 @@ def test_prose_patterns_and_test_modes_pass(tmp_path: Path) -> None:
     in_tests.write_text(f"ModeS3005: {FAIL}\n", encoding="utf-8")
 
     assert check_leaks.scan([text, in_tests]) == []
+
+
+def test_tag_types_are_what_the_generator_writes() -> None:
+    text = generate_tag_types.MODULE.read_text(encoding="utf-8")
+
+    assert generate_tag_types.render() == text, "run scripts/generate_tag_types.py"
+
+
+def test_tag_types_need_the_pinned_cfn_lint(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(generate_tag_types, "version", lambda name: "0.0.0")
+
+    with pytest.raises(SystemExit, match=r"is required.*installed: 0\.0\.0"):
+        generate_tag_types.render()
