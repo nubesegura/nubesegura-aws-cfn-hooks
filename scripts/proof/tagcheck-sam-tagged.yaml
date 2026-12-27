@@ -1,0 +1,28 @@
+# Live test of the tag controls with the SAM transform, variant: tagged. It shows what GetTemplate Processed
+# returns: unprocessed, the table is a serverless type that the hook ignores and no finding can name it.
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: CloudFormation hooks baseline - live test of the tag controls with a transform (tagged)
+
+Parameters:
+  TopicRepoValue:
+    Type: String
+    Default: nubesegura-aws-cfn-hooks
+
+Resources:
+  Table:
+    Type: AWS::Serverless::SimpleTable
+    Properties:
+      TableName: tb-uswest2-cfnhooks-tagtest-sam-dev
+      PrimaryKey: {Name: pk, Type: String}
+      Tags:
+        repo-name: nubesegura-aws-cfn-hooks
+        project-name: cfnhooks
+  Topic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: sns-uswest2-cfnhooks-tagtest-sam-dev
+      DisplayName: tagged
+      Tags:
+        - {Key: repo-name, Value: !Ref TopicRepoValue}
+        - {Key: project-name, Value: cfnhooks}

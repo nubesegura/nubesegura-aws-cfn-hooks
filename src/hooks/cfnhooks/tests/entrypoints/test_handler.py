@@ -65,6 +65,16 @@ class Fakes:
             "Subnets": [{"SubnetId": i, "AvailabilityZoneId": self.zones[i]} for i in SubnetIds]
         }
 
+    def describe_db_subnet_groups(self, DBSubnetGroupName: str) -> dict[str, Any]:  # noqa: N803
+        self._call("rds")
+        subnets = [{"SubnetIdentifier": SUBNET_A}]
+        return {"DBSubnetGroups": [{"VpcId": "vpc-1", "Subnets": subnets}]}
+
+    def describe_route_tables(self, **_: Any) -> dict[str, Any]:
+        self._call("ec2")
+        main = {"Associations": [{"Main": True}], "Routes": [{"GatewayId": "igw-0a"}]}
+        return {"RouteTables": [main]}
+
     def describe_stacks(self, StackName: str) -> dict[str, Any]:  # noqa: N803
         self._call("cloudformation")
         return {"Stacks": [self.stack]}
@@ -117,7 +127,9 @@ def event(
 def run(
     fakes: Fakes, payload: Any, env: dict[str, str] | None = None, arn: str = ARN
 ) -> dict[str, Any]:
-    clients = Clients(ec2=fakes, cloudformation=fakes, sns=fakes, dynamodb=fakes, fetch=fakes.fetch)
+    clients = Clients(
+        ec2=fakes, rds=fakes, cloudformation=fakes, sns=fakes, dynamodb=fakes, fetch=fakes.fetch
+    )
     handler = build_handler(env or environment(), clients=clients, clock=fakes.clock)
     return handler(payload, SimpleNamespace(invoked_function_arn=arn))
 
@@ -329,6 +341,57 @@ def test_sentinel_never_leaves_the_function(
         assert "INTERNAL" in answer["message"]
 
 
+def policy_event(principal: str) -> dict[str, Any]:
+    statement = {
+        "Sid": MARKER,
+        "Effect": "Allow",
+        "Principal": {"AWS": principal},
+        "Action": ["s3:PutObjectAcl", f"s3:{MARKER}"],
+        "Resource": MARKER,
+    }
+    properties = {"Bucket": MARKER, "PolicyDocument": {"Id": MARKER, "Statement": statement}}
+    model = {"resourceProperties": properties, "previousResourceProperties": properties}
+    return event(targetType="AWS::S3::BucketPolicy", targetModel=model)
+
+
+def database_event(group: str = "example-group") -> dict[str, Any]:
+    properties = {"DBSubnetGroupName": group, "MasterUserPassword": MARKER}
+    model = {"resourceProperties": properties, "previousResourceProperties": properties}
+    return event(targetType="AWS::RDS::DBInstance", targetModel=model)
+
+
+@pytest.mark.parametrize(
+    ("payload", "failing", "expected"),
+    [
+        (policy_event("111111111111"), "", "Evidence: statement 1: s3:PutObjectAcl."),
+        (policy_event(MARKER), "", "COULD NOT EVALUATE SC-AWS-S3-005: TEMPLATE"),
+        (database_event(), "", f"Evidence: {SUBNET_A}."),
+        (database_event(f"{{{{{MARKER}}}}}"), "", "COULD NOT EVALUATE SC-AWS-RDS-003: TEMPLATE"),
+        (database_event(), "rds", "COULD NOT EVALUATE SC-AWS-RDS-003: AWS_ERROR"),
+    ],
+)
+def test_policy_and_database_controls_never_show_the_sentinel(
+    payload: dict[str, Any],
+    failing: str,
+    expected: str,
+    capfd: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    fakes = Fakes()
+    if failing:
+        error = {"Error": {"Code": f"Bad {MARKER}", "Message": MARKER}}
+        fakes.errors = {failing: ClientError(error, "DescribeDBSubnetGroups")}
+    modes = json.dumps({"SC-AWS-S3-005": "WARN", "SC-AWS-RDS-003": "WARN"})
+
+    answer = run(fakes, payload, environment(MODES=modes))
+
+    assert expected in answer["message"] and len(fakes.emails) == 1
+    captured = capfd.readouterr()
+    everything = [captured.out, captured.err, caplog.text, repr(answer), repr(fakes.emails)]
+    assert all(MARKER not in text for text in everything)
+
+
 def test_the_log_never_carries_the_modes(capfd: pytest.CaptureFixture[str]) -> None:
     run(Fakes(), event())
 
@@ -380,7 +443,7 @@ def key(stack_name: str = STACK) -> ExceptionKey:
 
 
 def run_with_table(fakes: Fakes, dynamodb: Any, stack: str = STACK) -> dict[str, Any]:
-    clients = Clients(ec2=fakes, cloudformation=fakes, sns=fakes, dynamodb=dynamodb)
+    clients = Clients(ec2=fakes, rds=fakes, cloudformation=fakes, sns=fakes, dynamodb=dynamodb)
     env = environment(EXCEPTIONS_TABLE_ARN=TABLE_ARN)
     handler = build_handler(env, clients=clients, clock=fakes.clock)
     payload = event(stack_id=STACK_ID.replace(STACK, stack))
@@ -462,7 +525,7 @@ def run_two_findings(
     monkeypatch.setattr(container, "discover", lambda: controls)
     modes = json.dumps({c.spec.control_id: "WARN" for c in controls})
     env = environment(MODES=modes, EXCEPTIONS_TABLE_ARN=TABLE_ARN)
-    clients = Clients(ec2=fakes, cloudformation=fakes, sns=fakes, dynamodb=dynamodb)
+    clients = Clients(ec2=fakes, rds=fakes, cloudformation=fakes, sns=fakes, dynamodb=dynamodb)
     handler = build_handler(env, clients=clients, clock=fakes.clock)
     return handler(event(), SimpleNamespace(invoked_function_arn=ARN))
 
@@ -487,7 +550,9 @@ def test_silent_table_is_asked_once_per_invocation_and_every_email_goes_out(
 def test_the_next_invocation_asks_the_table_again() -> None:
     rig_fakes = Fakes()
     table = SilentTable(rig_fakes)
-    clients = Clients(ec2=rig_fakes, cloudformation=rig_fakes, sns=rig_fakes, dynamodb=table)
+    clients = Clients(
+        ec2=rig_fakes, rds=rig_fakes, cloudformation=rig_fakes, sns=rig_fakes, dynamodb=table
+    )
     env = environment(EXCEPTIONS_TABLE_ARN=TABLE_ARN)
     handler = build_handler(env, clients=clients, clock=rig_fakes.clock)
 
@@ -621,7 +686,9 @@ def test_nested_stack_is_judged_at_the_root() -> None:
 def test_stack_tags_are_read_again_in_the_next_operation() -> None:
     fakes = Fakes()
     fakes.template = buckets(1)
-    clients = Clients(ec2=fakes, cloudformation=fakes, sns=fakes, dynamodb=fakes, fetch=fakes.fetch)
+    clients = Clients(
+        ec2=fakes, rds=fakes, cloudformation=fakes, sns=fakes, dynamodb=fakes, fetch=fakes.fetch
+    )
     handler = build_handler(environment(MODES=TAG_MODES), clients=clients, clock=fakes.clock)
     context = SimpleNamespace(invoked_function_arn=ARN)
 
@@ -663,7 +730,9 @@ def test_exception_covers_the_complete_stack(table: Any, excepted: list[str]) ->
         put_exception(table, record, "2026-06-30")
     fakes = Fakes()
     fakes.template = buckets(3)
-    clients = Clients(ec2=fakes, cloudformation=fakes, sns=fakes, dynamodb=table, fetch=fakes.fetch)
+    clients = Clients(
+        ec2=fakes, rds=fakes, cloudformation=fakes, sns=fakes, dynamodb=table, fetch=fakes.fetch
+    )
     env = environment(MODES=TAG_MODES, EXCEPTIONS_TABLE_ARN=TABLE_ARN)
 
     handler = build_handler(env, clients=clients, clock=fakes.clock)

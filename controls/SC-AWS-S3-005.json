@@ -1,0 +1,56 @@
+{
+  "schema_version": "0.3",
+  "id": "SC-AWS-S3-005",
+  "title": "S3 bucket policies should restrict access to other AWS accounts",
+  "description": "Checks that the Allow statements of a bucket policy give s3:DeleteBucketPolicy, s3:PutBucketAcl, s3:PutBucketPolicy, s3:PutEncryptionConfiguration and s3:PutObjectAcl only to principals of the account, also with wildcards, NotAction and NotPrincipal. PolicyDocument is required: without it the control could not evaluate. A wildcard or NotPrincipal is compliant when StringEquals or StringLike limits aws:PrincipalAccount to the own account. It is a finding when the condition only uses aws:SecureTransport, s3:TlsVersion, s3:x-amz-acl or s3:x-amz-server-side-encryption, which never restrict who calls. With any other condition it could not evaluate, as with a service, federated or canonical user principal or a unique principal ID. Deny statements are not subtracted. Access given by ACLs, access points or a policy changed outside CloudFormation is not seen.",
+  "prevents": "Another account that changes the policy, the permissions or the encryption of the bucket.",
+  "engines": [
+    "hook"
+  ],
+  "environments": [
+    "dev",
+    "prod"
+  ],
+  "regions": [
+    "us-east-1",
+    "us-east-2",
+    "us-west-2"
+  ],
+  "mode": {
+    "dev": "WARN"
+  },
+  "security_hub": {
+    "control": "S3.6",
+    "severity": "HIGH"
+  },
+  "coverage": {
+    "cloudformation": true,
+    "terraform": false
+  },
+  "resources": {
+    "cloudformation": {
+      "type": "AWS::S3::BucketPolicy",
+      "logical_id": "ExampleBucketPolicy",
+      "required_properties": [
+        "PolicyDocument.Statement"
+      ]
+    },
+    "terraform": {
+      "type": "aws_s3_bucket_policy",
+      "logical_id": "example",
+      "required_properties": [
+        "policy"
+      ]
+    }
+  },
+  "examples": {
+    "cloudformation": {
+      "compliant": "ExampleBucketPolicy:\n  Type: AWS::S3::BucketPolicy\n  Properties:\n    Bucket: !Ref ExampleBucket\n    PolicyDocument:\n      Version: '2012-10-17'\n      Statement:\n        - Effect: Allow\n          Principal: {AWS: !Sub '${AWS::AccountId}'}\n          Action: s3:PutBucketPolicy\n          Resource: !GetAtt ExampleBucket.Arn",
+      "non_compliant": "ExampleBucketPolicy:\n  Type: AWS::S3::BucketPolicy\n  Properties:\n    Bucket: !Ref ExampleBucket\n    PolicyDocument:\n      Version: '2012-10-17'\n      Statement:\n        - Effect: Allow\n          Principal: '*'\n          Action: s3:PutBucketPolicy\n          Resource: !GetAtt ExampleBucket.Arn"
+    },
+    "terraform": {
+      "compliant": "resource \"aws_s3_bucket_policy\" \"example\" {\n  bucket = aws_s3_bucket.example.id\n  policy = jsonencode({\n    Version = \"2012-10-17\"\n    Statement = [{\n      Effect    = \"Allow\"\n      Principal = { AWS = data.aws_caller_identity.current.account_id }\n      Action    = \"s3:PutBucketPolicy\"\n      Resource  = aws_s3_bucket.example.arn\n    }]\n  })\n}",
+      "non_compliant": "resource \"aws_s3_bucket_policy\" \"example\" {\n  bucket = aws_s3_bucket.example.id\n  policy = jsonencode({\n    Version = \"2012-10-17\"\n    Statement = [{\n      Effect    = \"Allow\"\n      Principal = \"*\"\n      Action    = \"s3:PutBucketPolicy\"\n      Resource  = aws_s3_bucket.example.arn\n    }]\n  })\n}"
+    }
+  }
+}

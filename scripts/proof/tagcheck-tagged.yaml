@@ -1,0 +1,53 @@
+# Live test of the tag controls (SC-AWS-TAG-001 and SC-AWS-TAG-002), plain stack, variant: tagged.
+# The variants share logical IDs and names: an update between them only modifies resources.
+# Untagged resources are on purpose. Free while idle: a topic, a queue and a standard parameter.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: CloudFormation hooks baseline - live test of the tag controls (tagged)
+
+Parameters:
+  CreateExtra:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "no"
+  TopicRepoValue:
+    Type: String
+    Default: nubesegura-aws-cfn-hooks
+
+Conditions:
+  WithExtra: !Equals [!Ref CreateExtra, "yes"]
+
+Resources:
+  # Never created: it must not appear in a finding.
+  Extra:
+    Type: AWS::SNS::Topic
+    Condition: WithExtra
+    Properties:
+      TopicName: sns-uswest2-cfnhooks-tagtest-extra-dev
+
+  Topic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: sns-uswest2-cfnhooks-tagtest-flat-dev
+      DisplayName: tagged
+      Tags:
+        - {Key: repo-name, Value: !Ref TopicRepoValue}
+        - {Key: project-name, Value: cfnhooks}
+
+  Queue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: sqs-uswest2-cfnhooks-tagtest-flat-dev
+      SqsManagedSseEnabled: true
+      Tags:
+        - {Key: repo-name, Value: nubesegura-aws-cfn-hooks}
+        - {Key: project-name, Value: cfnhooks}
+
+  Parameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /cfnhooks/dev/tagtest-flat
+      Type: String
+      Value: fake-value
+      Tags:
+        repo-name: !Sub "${AWS::StackName}"
+        project-name: !Sub "${AWS::StackName}"

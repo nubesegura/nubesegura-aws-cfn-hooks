@@ -34,6 +34,7 @@ class Clients:
     cloudformation: Any
     sns: Any
     dynamodb: Any
+    rds: Any
     fetch: Callable[[str, Budget], bytes] = fetch_s3
 
 
@@ -52,6 +53,7 @@ def aws_clients(region: str, topic_region: str, table_region: str) -> Clients:
         cloudformation=_client("cloudformation", region, _READ_SECONDS),
         sns=_client("sns", topic_region or region, _EMAIL_READ_SECONDS),
         dynamodb=_client("dynamodb", table_region or region, _READ_SECONDS),
+        rds=_client("rds", region, _READ_SECONDS),
     )
 
 
@@ -72,10 +74,11 @@ def build_handler(
     exceptions: ExceptionStore = NoExceptions()
     if environ.get("EXCEPTIONS_TABLE_ARN"):
         exceptions = DynamoDbExceptions(clients.dynamodb, table_arn, budget, clock)
+    reads = AwsReads(clients.ec2, clients.rds, budget, clock)
     engine = Engine(
         settings=read_settings(environ),
         controls=discover(),
-        reads=AwsReads(clients.ec2, budget, clock),
+        reads=reads,
         exceptions=exceptions,
         stacks=AwsStacks(clients.cloudformation, budget, clock),
         templates=TemplateReader(clients.cloudformation, budget, clock, clients.fetch),
@@ -87,6 +90,7 @@ def build_handler(
     )
 
     def handler(event: object, context: Any) -> dict[str, str]:
+        reads.function_arn = context.invoked_function_arn
         return handle(engine, event, context.invoked_function_arn)
 
     return handler

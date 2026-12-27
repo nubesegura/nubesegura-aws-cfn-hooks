@@ -1,0 +1,9 @@
+# Child of tagcheck-nest-parent.yaml. No tags on purpose.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: CloudFormation hooks baseline - live test of the tag controls, child stack
+
+Resources:
+  ChildTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: sns-uswest2-cfnhooks-tagtest-nestchild-dev

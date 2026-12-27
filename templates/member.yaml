@@ -172,10 +172,15 @@ Resources:
                 Effect: Allow
                 Action: [cloudformation:DescribeStacks, cloudformation:GetTemplate]
                 Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/*
-              # Lambda.5. This call has no resource-level permission.
+              # Lambda.5 and RDS.46. The EC2 calls have no resource-level permission.
               - Sid: ReadSubnets
                 Effect: Allow
-                Action: ec2:DescribeSubnets
+                Action: [ec2:DescribeSubnets, ec2:DescribeRouteTables]
+                Resource: "*"
+              # RDS.46: the subnet group of the instance, or of its cluster.
+              - Sid: ReadDatabaseNetworks
+                Effect: Allow
+                Action: [rds:DescribeDBSubnetGroups, rds:DescribeDBClusters]
                 Resource: "*"
               - Sid: PublishFindings
                 Effect: Allow

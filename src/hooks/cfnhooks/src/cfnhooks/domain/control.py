@@ -9,11 +9,40 @@ from cfnhooks.domain.modes import Env, Target
 from cfnhooks.domain.result import Verdict
 
 
+@dataclass(frozen=True)
+class SubnetGroup:
+    vpc_id: str
+    subnet_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class RouteTable:
+    """The subnets associated with it and whether a route leads to an internet gateway."""
+
+    subnet_ids: frozenset[str]
+    main: bool
+    internet: bool
+
+
 class AccountReads(Protocol):
     """Read-only facts of the account. Failures raise EvaluationError."""
 
     def subnet_zones(self, subnet_ids: Sequence[str]) -> Mapping[str, str]:
         """Return the availability zone ID of each subnet."""
+        ...
+
+    def account_id(self) -> str:
+        """Return the account of the function."""
+        ...
+
+    def db_subnet_group(self, name: str) -> SubnetGroup: ...
+
+    def db_cluster_subnet_group(self, identifier: str) -> str:
+        """Return the name of the subnet group of a database cluster."""
+        ...
+
+    def route_tables(self, vpc_id: str) -> Sequence[RouteTable]:
+        """Return every route table of the VPC."""
         ...
 
 
