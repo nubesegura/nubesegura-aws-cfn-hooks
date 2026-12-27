@@ -1,0 +1,20 @@
+# Live test of the tag controls with a nested stack. No resource declares tags on purpose.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: CloudFormation hooks baseline - live test of the tag controls, parent stack
+
+Parameters:
+  ChildTemplateUrl:
+    Type: String
+    AllowedPattern: ^https://.+$
+    Description: S3 address of tagcheck-nest-child.yaml
+
+Resources:
+  ParentTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: sns-uswest2-cfnhooks-tagtest-nest-dev
+
+  ChildStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: !Ref ChildTemplateUrl

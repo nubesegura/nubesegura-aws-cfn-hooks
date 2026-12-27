@@ -9,6 +9,7 @@ from cfnhooks.domain.modes import Env, Mode
 
 _TOPIC = re.compile(r"arn:aws[a-z-]*:sns:([a-z0-9-]+):[0-9]{12}:[A-Za-z0-9_-]{1,256}")
 _TABLE = re.compile(r"arn:aws[a-z-]*:dynamodb:([a-z0-9-]+):[0-9]{12}:table/[A-Za-z0-9_.-]{3,255}")
+_PARAMETER = re.compile(r"/[A-Za-z0-9_./-]{1,1000}")
 _PORTAL = re.compile(r"https://[A-Za-z0-9._~/:-]+")
 
 
@@ -42,3 +43,9 @@ def exceptions_table(environ: Mapping[str, str]) -> tuple[str, str]:
     arn = environ.get("EXCEPTIONS_TABLE_ARN", "")
     match = _TABLE.fullmatch(arn)
     return (arn, match.group(1)) if match else ("", "")
+
+
+def web_acl_parameter(environ: Mapping[str, str]) -> str:
+    """Return the name of the parameter, empty when the value is not valid."""
+    name = environ.get("WEB_ACL_PARAMETER", "")
+    return name if _PARAMETER.fullmatch(name) else ""

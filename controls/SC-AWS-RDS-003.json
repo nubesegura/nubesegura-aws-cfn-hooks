@@ -1,0 +1,56 @@
+{
+  "schema_version": "0.3",
+  "id": "SC-AWS-RDS-003",
+  "title": "RDS instances should not be deployed in public subnets",
+  "description": "Checks the route table of every subnet of the DB subnet group, or the main one of the VPC, for a route to an internet gateway. An instance of a cluster uses the group of the cluster. Without DBSubnetGroupName the AWS default applies: the group named default, in the default VPC. A route to a detached gateway (state blackhole) counts. A group that cannot be read, and a read replica or a point in time restore without a group, could not be evaluated. A restore from a snapshot without a group is checked against the group named default; that RDS places it there is not verified. Routes or associations that the same operation creates after the instance are not seen.",
+  "prevents": "A database that can be reached from the internet if its address and security groups allow it.",
+  "engines": [
+    "hook"
+  ],
+  "environments": [
+    "dev",
+    "prod"
+  ],
+  "regions": [
+    "us-east-1",
+    "us-east-2",
+    "us-west-2"
+  ],
+  "mode": {
+    "dev": "WARN"
+  },
+  "security_hub": {
+    "control": "RDS.46",
+    "severity": "HIGH"
+  },
+  "coverage": {
+    "cloudformation": true,
+    "terraform": false
+  },
+  "resources": {
+    "cloudformation": {
+      "type": "AWS::RDS::DBInstance",
+      "logical_id": "ExampleDatabase",
+      "required_properties": [
+        "DBSubnetGroupName"
+      ]
+    },
+    "terraform": {
+      "type": "aws_db_instance",
+      "logical_id": "example",
+      "required_properties": [
+        "db_subnet_group_name"
+      ]
+    }
+  },
+  "examples": {
+    "cloudformation": {
+      "compliant": "ExampleDatabase:\n  Type: AWS::RDS::DBInstance\n  Properties:\n    DBSubnetGroupName: !Ref PrivateSubnetGroup",
+      "non_compliant": "ExampleDatabase:\n  Type: AWS::RDS::DBInstance\n  Properties:\n    DBSubnetGroupName: !Ref PublicSubnetGroup"
+    },
+    "terraform": {
+      "compliant": "resource \"aws_db_instance\" \"example\" {\n  db_subnet_group_name = aws_db_subnet_group.private.name\n}",
+      "non_compliant": "resource \"aws_db_instance\" \"example\" {\n  db_subnet_group_name = aws_db_subnet_group.public.name\n}"
+    }
+  }
+}
