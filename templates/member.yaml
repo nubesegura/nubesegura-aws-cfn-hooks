@@ -10,12 +10,12 @@ Parameters:
   PackageHash:
     Type: String
     AllowedPattern: ^[0-9a-f]{64}$
-    Default: "c0f5288bb491753b6897a7a1bf0f2e8ce97e7ca90f66af6b9c73c80d6094c7b2"
+    Default: "e93d12193011014b2bc9a52e53ea42d87d218298ad03fa144d08b071126b24cc"
     Description: SHA-256 of the package in hexadecimal (object key)
   PackageCodeSha256:
     Type: String
     AllowedPattern: ^[A-Za-z0-9+/]{43}=$
-    Default: "wPUoi7SRdTtol6ehvw8ujOl+fKkPZq9rnHPIDWCUx7I="
+    Default: "6T0SGTARAUsryaUuU+pC2H0hgpitA/oUTQiwcRJrJMw="
     Description: The same SHA-256 in base64 (Lambda publishes the version only if it matches)
   SharedServicesAccountId:
     Type: String
