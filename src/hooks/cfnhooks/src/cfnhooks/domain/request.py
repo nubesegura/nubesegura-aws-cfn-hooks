@@ -19,6 +19,8 @@ class Request:
     resource_type: str
     properties: Mapping[str, Any] | None = field(repr=False)
     attempt: int = 1
+    # Presigned address of the templates, only for the stack hooks.
+    template_url: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)

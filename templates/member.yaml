@@ -70,6 +70,11 @@ Rules:
     Assertions:
       - Assert: !Not [!Equals [!Ref PackageHash, "0000000000000000000000000000000000000000000000000000000000000000"]]
         AssertDescription: PackageHash has no released value
+  # Two different modes would send two emails for one stack.
+  TagModesMatch:
+    Assertions:
+      - Assert: !Equals [!Ref ModeTag001, !Ref ModeTag002]
+        AssertDescription: ModeTag001 and ModeTag002 must have the same value
   DevNeverBlocks:
     RuleCondition: !Equals [!Ref EnvType, dev]
     Assertions:

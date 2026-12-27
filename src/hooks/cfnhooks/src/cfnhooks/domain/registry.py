@@ -6,13 +6,13 @@ from collections.abc import Sequence
 from types import ModuleType
 
 from cfnhooks.domain import controls as package
-from cfnhooks.domain.control import Control
+from cfnhooks.domain.control import AnyControl
 from cfnhooks.domain.modes import Env, Target
 
 
-def discover(controls: ModuleType = package) -> tuple[Control, ...]:
+def discover(controls: ModuleType = package) -> tuple[AnyControl, ...]:
     """Load every module of the package; names that start with "_" are shared helpers."""
-    found: dict[str, Control] = {}
+    found: dict[str, AnyControl] = {}
     for name in sorted(module.name for module in pkgutil.iter_modules(controls.__path__)):
         if name.startswith("_"):
             continue
@@ -24,8 +24,8 @@ def discover(controls: ModuleType = package) -> tuple[Control, ...]:
 
 
 def controls_for(
-    controls: Sequence[Control], target: Target, resource_type: str, env: Env
-) -> list[Control]:
+    controls: Sequence[AnyControl], target: Target, resource_type: str, env: Env
+) -> list[AnyControl]:
     return [
         control
         for control in controls

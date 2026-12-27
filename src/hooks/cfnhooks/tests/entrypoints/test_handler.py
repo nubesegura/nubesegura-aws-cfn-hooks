@@ -49,6 +49,8 @@ class Fakes:
         self.stack: dict[str, Any] = {"StackName": STACK}
         self.calls: list[str] = []
         self.emails: list[dict[str, Any]] = []
+        self.template: object = {"Resources": {}}
+        self.processed: object = {"Resources": {}}
 
     def _call(self, name: str) -> None:
         self.calls.append(name)
@@ -66,6 +68,14 @@ class Fakes:
     def describe_stacks(self, StackName: str) -> dict[str, Any]:  # noqa: N803
         self._call("cloudformation")
         return {"Stacks": [self.stack]}
+
+    def get_template(self, **_: str) -> dict[str, Any]:
+        self._call("get_template")
+        return {"TemplateBody": self.processed}
+
+    def fetch(self, url: str, budget: object) -> bytes:
+        self._call("s3")
+        return json.dumps({"template": self.template, "previousTemplate": self.template}).encode()
 
     def publish(self, **message: Any) -> None:
         self._call("sns")
@@ -107,7 +117,7 @@ def event(
 def run(
     fakes: Fakes, payload: Any, env: dict[str, str] | None = None, arn: str = ARN
 ) -> dict[str, Any]:
-    clients = Clients(ec2=fakes, cloudformation=fakes, sns=fakes, dynamodb=fakes)
+    clients = Clients(ec2=fakes, cloudformation=fakes, sns=fakes, dynamodb=fakes, fetch=fakes.fetch)
     handler = build_handler(env or environment(), clients=clients, clock=fakes.clock)
     return handler(payload, SimpleNamespace(invoked_function_arn=arn))
 
@@ -133,11 +143,11 @@ def test_compliant_resource_succeeds_without_email() -> None:
     assert not fakes.emails
 
 
-def test_stack_hook_has_no_control_yet() -> None:
+def test_stack_hook_without_modes_of_its_controls_could_not_evaluate() -> None:
     fakes = Fakes()
     payload = event(hook="StackWarn", targetType="STACK", targetName="STACK")
 
-    assert run(fakes, payload)["hookStatus"] == "SUCCESS" and not fakes.calls
+    assert "CONFIG" in run(fakes, payload)["message"] and "cloudformation" not in fakes.calls
 
 
 @pytest.mark.parametrize(
@@ -526,3 +536,252 @@ def test_each_client_uses_the_region_of_its_resource(monkeypatch: pytest.MonkeyP
         "us-east-2",
         "us-west-2",
     )
+
+
+TAG_MODES = json.dumps({"SC-AWS-TAG-001": "WARN", "SC-AWS-TAG-002": "WARN"})
+
+
+def stack_event(hook: str = "StackWarn", stack_id: str = STACK_ID) -> dict[str, Any]:
+    url = f"https://bucket.s3.us-west-2.amazonaws.com/x?X-Amz-Signature={MARKER}"
+    return event(
+        hook=hook,
+        stack_id=stack_id,
+        targetName="STACK",
+        targetType="STACK",
+        targetLogicalId=STACK,
+        targetModel={},
+        payload=url,
+    )
+
+
+def buckets(count: int, **properties: Any) -> dict[str, Any]:
+    entry = {"Type": "AWS::S3::Bucket", "Properties": properties}
+    return {"Resources": {f"Bucket{number}": entry for number in range(count)}}
+
+
+def run_tags(fakes: Fakes, **changes: str) -> dict[str, Any]:
+    return run(fakes, stack_event(), environment(MODES=TAG_MODES, **changes))
+
+
+def test_60_resources_without_the_tags_give_one_call_and_one_email() -> None:
+    fakes = Fakes()
+    fakes.template = buckets(60)
+
+    answer = run_tags(fakes, PORTAL_URL="https://portal.example.com")
+
+    assert answer["hookStatus"] == "FAILED"
+    assert fakes.calls == ["cloudformation", "s3", "sns"]
+    message = fakes.emails[0]["Message"]
+    assert "Missing tags: repo-name, project-name" in message
+    assert "Bucket9 and 50 more" in message and "Bucket10," not in message
+    assert f"Stack: {STACK}" in message and "Operation stopped: no" in message
+    assert "/controls/SC-AWS-TAG-001" in message and "/controls/SC-AWS-TAG-002" in message
+
+
+def test_stack_with_both_tags_does_not_read_the_template() -> None:
+    fakes = Fakes()
+    fakes.stack["Tags"] = [{"Key": k, "Value": "x"} for k in ("repo-name", "project-name")]
+
+    assert run_tags(fakes)["hookStatus"] == "SUCCESS"
+    assert fakes.calls == ["cloudformation"]
+
+
+@pytest.mark.parametrize(
+    "tags", [[], [{"Key": "Repo-Name", "Value": "x"}], [{"Key": "repo-name", "Value": ""}]]
+)
+def test_one_missing_tag_is_named_alone(tags: list[dict[str, str]]) -> None:
+    fakes = Fakes()
+    fakes.stack["Tags"] = [*tags, {"Key": "project-name", "Value": "x"}]
+    fakes.template = buckets(1)
+
+    run_tags(fakes)
+
+    assert "Missing tags: repo-name\n" in fakes.emails[0]["Message"]
+
+
+def test_resources_with_both_tags_are_compliant() -> None:
+    fakes = Fakes()
+    fakes.template = buckets(
+        2, Tags=[{"Key": k, "Value": "x"} for k in ("repo-name", "project-name")]
+    )
+
+    assert run_tags(fakes)["hookStatus"] == "SUCCESS" and not fakes.emails
+
+
+def test_nested_stack_is_judged_at_the_root() -> None:
+    fakes = Fakes()
+    fakes.stack["ParentId"] = STACK_ID.replace(STACK, "root")
+
+    answer = run_tags(fakes)
+
+    assert answer["hookStatus"] == "SUCCESS" and "judged at the root" in answer["message"]
+    assert fakes.calls == ["cloudformation"]
+
+
+def test_stack_tags_are_read_again_in_the_next_operation() -> None:
+    fakes = Fakes()
+    fakes.template = buckets(1)
+    clients = Clients(ec2=fakes, cloudformation=fakes, sns=fakes, dynamodb=fakes, fetch=fakes.fetch)
+    handler = build_handler(environment(MODES=TAG_MODES), clients=clients, clock=fakes.clock)
+    context = SimpleNamespace(invoked_function_arn=ARN)
+
+    assert handler(stack_event(), context)["hookStatus"] == "FAILED"
+    fakes.stack["Tags"] = [{"Key": k, "Value": "x"} for k in ("repo-name", "project-name")]
+    assert handler(stack_event(), context)["hookStatus"] == "SUCCESS"
+
+
+def test_transform_is_read_processed() -> None:
+    fakes = Fakes()
+    fakes.template = {"Transform": "AWS::Serverless-2016-10-31", "Resources": {}}
+    fakes.processed = buckets(1)
+
+    assert "Bucket0" in run_tags(fakes)["message"]
+    assert fakes.calls.count("get_template") == 1
+
+
+@pytest.mark.parametrize(
+    ("name", "reason"),
+    [("cloudformation", "AWS_ERROR"), ("s3", "INTERNAL"), ("get_template", "AWS_ERROR")],
+)
+def test_stack_read_that_fails_could_not_evaluate(name: str, reason: str) -> None:
+    fakes = Fakes()
+    fakes.template = {"Transform": "x", "Resources": {}}
+    error: Exception = ClientError({"Error": {"Code": "ValidationError"}}, "Read")
+    fakes.errors = {name: RuntimeError(MARKER) if name == "s3" else error}
+
+    answer = run_tags(fakes)
+
+    assert f"COULD NOT EVALUATE SC-AWS-TAG-001: {reason}" in answer["message"]
+    assert f"COULD NOT EVALUATE SC-AWS-TAG-002: {reason}" in answer["message"]
+    assert len(fakes.emails) == 1
+
+
+@pytest.mark.parametrize("excepted", [["001", "002"], ["001"]])
+def test_exception_covers_the_complete_stack(table: Any, excepted: list[str]) -> None:
+    for number in excepted:
+        record = ExceptionKey(f"SC-AWS-TAG-{number}", ACCOUNT, "us-west-2", STACK, None)
+        put_exception(table, record, "2026-06-30")
+    fakes = Fakes()
+    fakes.template = buckets(3)
+    clients = Clients(ec2=fakes, cloudformation=fakes, sns=fakes, dynamodb=table, fetch=fakes.fetch)
+    env = environment(MODES=TAG_MODES, EXCEPTIONS_TABLE_ARN=TABLE_ARN)
+
+    handler = build_handler(env, clients=clients, clock=fakes.clock)
+    answer = handler(stack_event(), SimpleNamespace(invoked_function_arn=ARN))
+
+    assert (answer["hookStatus"] == "SUCCESS") is (len(excepted) == 2)
+    assert len(fakes.emails) == 2 - len(excepted)
+    assert all("SC-AWS-TAG-001" not in email["Message"] for email in fakes.emails)
+
+
+@pytest.mark.parametrize(("hook", "stopped"), [("StackBlock", True), ("StackWarn", False)])
+def test_tag_control_in_fail_in_prod_stops(hook: str, stopped: bool) -> None:
+    fakes = Fakes()
+    fakes.template = buckets(1)
+    modes = json.dumps({"SC-AWS-TAG-001": "FAIL", "SC-AWS-TAG-002": "FAIL"})
+
+    answer = run(fakes, stack_event(hook), environment(ENV_TYPE="prod", MODES=modes))
+
+    if stopped:
+        assert answer["hookStatus"] == "FAILED"
+        assert "Operation stopped: yes" in fakes.emails[0]["Message"]
+    else:
+        assert answer["hookStatus"] == "SUCCESS" and not fakes.calls
+
+
+def test_slow_stack_reads_still_answer_within_20_seconds() -> None:
+    fakes = Fakes()
+    fakes.seconds = 3.0
+    fakes.template = {"Transform": "x", "Resources": {}}
+    fakes.processed = buckets(1)
+
+    assert run_tags(fakes)["hookStatus"] == "FAILED"
+    assert fakes.clock.monotonic() < 20
+
+
+@pytest.mark.parametrize(
+    "case", ["finding", "unresolved", "broken_yaml", "failed_url", "aws_error", "crash"]
+)
+def test_sentinel_never_leaves_the_stack_check(
+    case: str, capfd: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    fakes = Fakes()
+    fakes.stack |= {
+        "Tags": [{"Key": "team", "Value": MARKER}],
+        "Parameters": [{"ParameterKey": "P", "ParameterValue": MARKER}],
+    }
+    template = buckets(
+        1, BucketName=MARKER, Tags=[{"Key": MARKER, "Value": {"Fn::Sub": MARKER}}]
+    ) | {"Parameters": {"P": {"Type": "String", "Default": MARKER}}}
+    fakes.template = template
+    if case == "unresolved":
+        entry = template["Resources"]["Bucket0"]
+        entry["Properties"]["Tags"] = [{"Key": "repo-name", "Value": {"Fn::Sub": MARKER}}]
+    if case == "broken_yaml":
+        fakes.template = f"a: : {MARKER}"
+    if case == "failed_url":
+        fakes.template = None
+        fakes.errors = {"s3": RuntimeError(MARKER)}
+    if case == "aws_error":
+        error = {"Error": {"Code": f"Bad {MARKER}", "Message": MARKER}}
+        fakes.errors = {"cloudformation": ClientError(error, "DescribeStacks")}
+    if case == "crash":
+        fakes.errors = {"cloudformation": RuntimeError(MARKER)}
+
+    answer = run_tags(fakes, SECRET=MARKER)
+
+    captured = capfd.readouterr()
+    everything = [captured.out, captured.err, caplog.text, repr(answer), repr(fakes.emails)]
+    assert all(MARKER not in text for text in everything)
+    assert captured.out and fakes.emails
+
+
+@pytest.mark.parametrize(
+    ("condition", "parameter"),
+    [
+        ({"Fn::Equals": [{"Ref": "P"}, "yes"]}, {"ParameterValue": "yes"}),
+        (
+            {"Fn::Equals": [{"Ref": "P"}, "yes"]},
+            {"ParameterValue": "/name", "ResolvedValue": "yes"},
+        ),
+        ({"Fn::Equals": [{"Ref": "AWS::Region"}, "us-west-2"]}, {"ParameterValue": "yes"}),
+    ],
+)
+def test_the_verdict_depends_on_what_the_stack_says(
+    condition: dict[str, Any], parameter: dict[str, str]
+) -> None:
+    kind = "AWS::SSM::Parameter::Value<String>" if "ResolvedValue" in parameter else "String"
+    fakes = Fakes()
+    fakes.stack["Parameters"] = [{"ParameterKey": "P"} | parameter]
+    fakes.template = buckets(1) | {
+        "Parameters": {"P": {"Type": kind}},
+        "Conditions": {"C": condition},
+    }
+    fakes.template["Resources"]["Bucket0"] = fakes.template["Resources"]["Bucket0"] | {
+        "Condition": "C"
+    }
+
+    assert "Resources: Bucket0." in run_tags(fakes)["message"]
+
+
+UNKNOWN = {"Type": "AWS::Example::NewerThanSchemas"}
+
+
+@pytest.mark.parametrize("known", [0, 1])
+def test_type_unknown_to_the_schemas_is_ignored_and_logged(
+    capfd: pytest.CaptureFixture[str], known: int
+) -> None:
+    fakes = Fakes()
+    fakes.template = buckets(known)
+    fakes.template["Resources"]["Newer"] = UNKNOWN
+
+    answer = run_tags(fakes)
+
+    assert (answer["hookStatus"] == "FAILED") is bool(known) and len(fakes.emails) == known
+    assert "Newer" not in answer["message"] + repr(fakes.emails)
+    if known:
+        assert "Affected resources: Bucket0\n" in fakes.emails[0]["Message"]
+    entries = [json.loads(line) for line in capfd.readouterr().out.splitlines()]
+    (logged,) = [e for e in entries if e["event"] == "value_not_resolved"]
+    assert (logged["logical_id"], logged["resource_type"]) == ("Newer", UNKNOWN["Type"])

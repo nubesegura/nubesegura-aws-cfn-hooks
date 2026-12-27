@@ -34,3 +34,14 @@ class ControlSpec:
 class Control:
     spec: ControlSpec
     evaluate: Callable[[Mapping[str, Any], AccountReads], Verdict]
+
+
+@dataclass(frozen=True)
+class TagControl:
+    """A tag of the complete stack. The engine reads the stack once for all of them."""
+
+    spec: ControlSpec
+    tag_key: str
+
+
+AnyControl = Control | TagControl

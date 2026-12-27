@@ -15,6 +15,7 @@ from cfnhooks.adapters.outbound.json_log import JsonLog
 from cfnhooks.adapters.outbound.no_exceptions import NoExceptions
 from cfnhooks.adapters.outbound.sns_notifier import SnsNotifier
 from cfnhooks.adapters.outbound.system_clock import SystemClock
+from cfnhooks.adapters.outbound.template_reader import TemplateReader, fetch_s3
 from cfnhooks.application.budget import Budget
 from cfnhooks.application.error_limit import ErrorEmailLimiter
 from cfnhooks.application.ports.ports import Clock, ExceptionStore
@@ -33,6 +34,7 @@ class Clients:
     cloudformation: Any
     sns: Any
     dynamodb: Any
+    fetch: Callable[[str, Budget], bytes] = fetch_s3
 
 
 def _client(service: str, region: str, read_seconds: int) -> Any:
@@ -76,6 +78,7 @@ def build_handler(
         reads=AwsReads(clients.ec2, budget, clock),
         exceptions=exceptions,
         stacks=AwsStacks(clients.cloudformation, budget, clock),
+        templates=TemplateReader(clients.cloudformation, budget, clock, clients.fetch),
         notifier=SnsNotifier(clients.sns, topic_arn),
         log=JsonLog(),
         budget=budget,

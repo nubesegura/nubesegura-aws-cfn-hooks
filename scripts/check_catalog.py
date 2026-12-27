@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from cfnhooks.domain.control import ControlSpec
+from cfnhooks.domain.modes import Target
 from cfnhooks.domain.registry import discover
 
 _FIELDS = {
@@ -54,11 +55,13 @@ def _shape_errors(record: dict[str, Any]) -> list[str]:
 
 def _module_errors(record: dict[str, Any], spec: ControlSpec) -> list[str]:
     hub = record["security_hub"]
+    # A stack hook names its target "STACK"; the record names the resource type.
+    types = {"AWS::CloudFormation::Stack"} if spec.target is Target.STACK else spec.resource_types
     pairs = {
         "title": record["title"] == spec.title,
         "environments": set(record["environments"]) == set(spec.environments),
         "severity": hub is None or hub.get("severity") == spec.severity,
-        "resource type": record["resources"]["cloudformation"].get("type") in spec.resource_types,
+        "resource type": record["resources"]["cloudformation"].get("type") in types,
     }
     return [f"{name} differs from the module" for name, same in pairs.items() if not same]
 

@@ -4,7 +4,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 lint() {
-  if command -v cfn-lint >/dev/null; then cfn-lint "$@"; else uvx cfn-lint==1.61.0 "$@"; fi
+  if command -v cfn-lint >/dev/null; then cfn-lint "$@"; else
+    uvx "$(grep -o '^cfn-lint==[0-9.]*' requirements-dev.lock)" "$@"
+  fi
 }
 
 lint templates/*.yaml
