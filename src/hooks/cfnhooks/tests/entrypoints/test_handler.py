@@ -666,6 +666,48 @@ def test_record_counts_through_the_last_second_of_its_day(
 
 
 @pytest.mark.parametrize(
+    ("now", "expires", "excepted"),
+    [
+        # 2026-07-14 is 180 days after 2026-01-15.
+        (datetime(2026, 1, 15, 12, tzinfo=UTC), "2026-07-14", True),
+        (datetime(2026, 1, 15, 12, tzinfo=UTC), "2026-07-15", False),
+        (datetime(2026, 1, 15, 12, tzinfo=UTC), "9999-12-31", False),
+        (datetime(2026, 1, 15, 23, 59, 59, 999999, tzinfo=UTC), "2026-07-15", False),
+        (datetime(2026, 1, 16, tzinfo=UTC), "2026-07-15", True),
+    ],
+)
+@pytest.mark.parametrize("scope", ["resource", "stack"])
+def test_record_that_expires_more_than_180_days_ahead_gives_no_exception(
+    table: Any,
+    capfd: pytest.CaptureFixture[str],
+    scope: str,
+    now: datetime,
+    expires: str,
+    excepted: bool,
+) -> None:
+    fakes = Fakes()
+    fakes.clock.start = now
+    if scope == "resource":
+        put_exception(table, key(), expires)
+        answer = run_with_table(fakes, table)
+    else:
+        for number in ("001", "002"):
+            record = ExceptionKey(f"SC-AWS-TAG-{number}", ACCOUNT, "us-west-2", STACK, None)
+            put_exception(table, record, expires)
+        fakes.template = buckets(1)
+        env = environment(MODES=TAG_MODES, EXCEPTIONS_TABLE_ARN=TABLE_ARN)
+        handler = build_handler(env, clients=fakes.clients(dynamodb=table), clock=fakes.clock)
+        answer = handler(stack_event(), SimpleNamespace(invoked_function_arn=ARN))
+
+    assert (answer["hookStatus"] == "SUCCESS") is excepted
+    assert bool(fakes.emails) is not excepted
+    entries = [json.loads(line) for line in capfd.readouterr().out.splitlines()]
+    ignored = [e for e in entries if e["event"] == "exception_beyond_limit"]
+    assert len(ignored) == (0 if excepted else 1 if scope == "resource" else 2)
+    assert all(e["expires_on"] == expires and e["control_id"] for e in ignored)
+
+
+@pytest.mark.parametrize(
     ("stack", "parent", "recorded", "excepted"),
     [
         (STACK_SET, None, "StackSet-example", True),

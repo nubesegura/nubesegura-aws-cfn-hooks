@@ -2,9 +2,18 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from typing import Any
 
 from cfnhooks.domain.modes import Hook
+
+# The furthest an exception may expire from the day it is read. The loader writes no further.
+MAX_EXCEPTION_DAYS = 180
+
+
+def beyond_limit(expires: date, today: date) -> bool:
+    """Whether a record expires too far ahead to be in force. Both days are in UTC."""
+    return expires > today + timedelta(days=MAX_EXCEPTION_DAYS)
 
 
 @dataclass(frozen=True)

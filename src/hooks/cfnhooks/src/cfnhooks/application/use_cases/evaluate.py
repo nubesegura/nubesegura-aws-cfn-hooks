@@ -32,7 +32,7 @@ from cfnhooks.domain import safe, stack_name, tags
 from cfnhooks.domain.control import AccountReads, AnyControl, Control, TagControl
 from cfnhooks.domain.modes import Env, HookRole, Mode
 from cfnhooks.domain.registry import controls_for
-from cfnhooks.domain.request import ExceptionKey, Request
+from cfnhooks.domain.request import ExceptionKey, Request, beyond_limit
 from cfnhooks.domain.result import (
     Compliant,
     EvaluationError,
@@ -309,10 +309,13 @@ class Engine:
 
     def _is_excepted(self, key: ExceptionKey, subject: Subject, failures: list[Failure]) -> bool:
         expires = self._find_exception(key, subject, failures)
-        if expires and expires >= self._clock.now().date():
-            self._write(Event.EXCEPTED, subject, control_id=key.control_id, expires_on=expires)
-            return True
-        return False
+        today = self._clock.now().date()
+        if not expires or expires < today:
+            return False
+        ignored = beyond_limit(expires, today)
+        event = Event.EXCEPTION_BEYOND_LIMIT if ignored else Event.EXCEPTED
+        self._write(event, subject, control_id=key.control_id, expires_on=expires)
+        return not ignored
 
     def _report(
         self,

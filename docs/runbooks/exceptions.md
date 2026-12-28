@@ -47,6 +47,7 @@ environment `infra` with the new role, and run the workflow `infra-deploy` with 
 Each record is shown with its key, which is what the hooks look up, and its expiry.
 
 - `EXPIRED` no longer applies. It is deleted by itself about 30 days later.
+- A record that expires more than 180 days ahead is not in force: remove it, or replace it with `add`.
 - `CHECK THIS RECORD` was not written as the command writes it: the lines `PROBLEM` say why. An
   attribute that disagrees with the key is not what the exception covers. An expiry that is not a date
   makes the hooks treat the record as a table error. Find out who wrote it, and remove it with the

@@ -27,7 +27,7 @@ from cfnhooks.adapters.outbound.dynamodb_exceptions import expiry_day
 from cfnhooks.domain import safe, stack_name
 from cfnhooks.domain.control import TagControl
 from cfnhooks.domain.registry import discover
-from cfnhooks.domain.request import ExceptionKey
+from cfnhooks.domain.request import MAX_EXCEPTION_DAYS, ExceptionKey, beyond_limit
 from cfnhooks.domain.result import EvaluationError
 
 # The central part: names and Region of templates/central.yaml.
@@ -38,7 +38,6 @@ LOADER_ROLE = "iamr-useast2-cfnhooks-loader-org"
 # Where the hooks are deployed: an exception of another Region would never be read.
 REGIONS = frozenset({"us-east-1", "us-east-2", "us-west-2"})
 
-MAX_DAYS = 180
 _DAYS_KEPT_AFTER_EXPIRY = 30
 _MAX_REASON = 500
 _WILDCARDS = frozenset("*?")
@@ -152,8 +151,8 @@ def _expiry(value: str, today: date) -> date:
         raise RejectedError("the expiry is not a date written as YYYY-MM-DD") from None
     if day < today:
         raise RejectedError("the expiry is in the past")
-    if day > today + timedelta(days=MAX_DAYS):
-        raise RejectedError(f"the expiry is more than {MAX_DAYS} days ahead")
+    if beyond_limit(day, today):
+        raise RejectedError(f"the expiry is more than {MAX_EXCEPTION_DAYS} days ahead")
     return day
 
 
@@ -224,8 +223,8 @@ def _expiry_of(item: Item) -> date | None:
         return None
 
 
-def _problems(item: Item) -> list[str]:
-    """Why a record is not what its attributes say."""
+def _problems(item: Item, today: date) -> list[str]:
+    """Why a record is not what its attributes say, or is not in force."""
     key = _key_fields(item)
     values = _plain(item) or {}
     problems = []
@@ -237,12 +236,18 @@ def _problems(item: Item) -> list[str]:
             for name in _KEY_FIELDS
             if name in values and values[name] != key.get(name)
         ]
-    if _expiry_of(item) is None:
+    expires = _expiry_of(item)
+    if expires is None:
         problems.append("expires_on is not a date: the hooks treat this record as a table error")
+    elif beyond_limit(expires, today):
+        problems.append(
+            f"expires_on is more than {MAX_EXCEPTION_DAYS} days ahead: not in force, "
+            "the hooks ignore it"
+        )
     return problems
 
 
-def _show(item: Item) -> None:
+def _show(item: Item, today: date) -> None:
     values = _plain(item) or {}
     print(f"  key: {_text(values['exception_key'])}")
     print(f"  account_id: {_text(values['account_id'])}")
@@ -252,7 +257,7 @@ def _show(item: Item) -> None:
         if name in values:
             invalid = name == "expires_on" and _expiry_of(item) is None
             print(f"  {name}: {_text(values[name])}{' (NOT VALID)' if invalid else ''}")
-    for problem in _problems(item):
+    for problem in _problems(item, today):
         print(f"  PROBLEM: {_text(problem)}")
 
 
@@ -381,17 +386,19 @@ def add(
     session: Session, ask: Ask, clock: Clock, key: ExceptionKey, reason: str, expires: date
 ) -> None:
     previous = _existing(session, key)
-    item = new_item(key, reason, expires, session.author, clock())
+    now = clock()
+    item = new_item(key, reason, expires, session.author, now)
     if previous is None:
         action = "add"
         print("New exception:")
     else:
         action = "replace"
         print("An exception with this key ALREADY EXISTS. It is now:")
-        _show(previous)
+        _show(previous, now.date())
         print("It will be replaced by:")
     # created_at is set when the change is confirmed, so it is not shown yet.
-    _show({name: value for name, value in item.items() if name != "created_at"})
+    shown = {name: value for name, value in item.items() if name != "created_at"}
+    _show(shown, now.date())
     condition = _condition(previous)
     write = partial(session.dynamodb.put_item, TableName=TABLE, Item=item, **condition)
     _apply(session, ask, clock, action, previous, item, write)
@@ -402,7 +409,7 @@ def remove(session: Session, ask: Ask, clock: Clock, key: ExceptionKey) -> None:
     if previous is None:
         raise RejectedError("there is no such exception: nothing was written")
     print("This exception will be removed:")
-    _show(previous)
+    _show(previous, clock().date())
     condition = _condition(previous)
     write = partial(session.dynamodb.delete_item, TableName=TABLE, Key=_table_key(key), **condition)
     _apply(session, ask, clock, "remove", previous, None, write)
@@ -419,13 +426,13 @@ def list_exceptions(session: Session, now: datetime, account: str | None) -> Non
     items.sort(key=lambda item: (item["account_id"]["S"], item["exception_key"]["S"]))
     for item in items:
         expires = _expiry_of(item)
-        if _problems(item):
+        if _problems(item, now.date()):
             print("CHECK THIS RECORD, see PROBLEM below:")
         elif expires is not None and expires < now.date():
             print("EXPIRED, no longer applies:")
         else:
             print("Exception:")
-        _show(item)
+        _show(item, now.date())
     print(f"{len(items)} exception(s).")
 
 

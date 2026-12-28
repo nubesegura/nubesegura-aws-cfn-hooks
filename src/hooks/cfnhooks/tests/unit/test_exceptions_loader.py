@@ -10,7 +10,15 @@ from typing import Any
 import boto3
 import pytest
 from botocore.exceptions import ClientError, ProfileNotFound
-from fakes import ACCOUNT, TABLE, TABLE_ARN, FakeClock, create_exceptions_table
+from fakes import (
+    ACCOUNT,
+    TABLE,
+    TABLE_ARN,
+    FakeClock,
+    Rig,
+    create_exceptions_table,
+    fake_control,
+)
 from moto import mock_aws
 
 import exceptions as loader
@@ -826,3 +834,43 @@ def test_a_portal_registration_made_meanwhile_is_left_alone(
     assert run(aws, arguments, answers=answers) == 1
 
     assert aws.items() == [new]
+
+
+@pytest.mark.parametrize(("days", "in_force"), [(180, True), (181, False), (36_500, False)])
+def test_a_record_too_far_ahead_is_listed_as_not_in_force(
+    aws: Aws, capsys: pytest.CaptureFixture[str], days: int, in_force: bool
+) -> None:
+    aws.dynamodb.put_item(TableName=TABLE, Item=portal_record(KEY, TODAY + timedelta(days)))
+
+    assert run(aws, ["list"]) == 0
+
+    output = capsys.readouterr().out
+    assert ("not in force" in output) is not in_force
+    assert ("CHECK THIS RECORD" in output) is not in_force
+
+
+@pytest.mark.parametrize(("days", "accepted"), [(180, True), (181, False)])
+def test_loader_and_engine_agree_on_the_limit_just_before_midnight(
+    aws: Aws, days: int, accepted: bool
+) -> None:
+    rig = Rig(fake_control(RESOURCE))
+    # Yesterday: the mocked log refuses old and future records.
+    rig.clock.start = datetime.combine(TODAY - timedelta(1), datetime.max.time(), UTC)
+    expires = rig.clock.start.date() + timedelta(days)
+    session = loader.Session(aws.dynamodb, aws.logs, "example-user")
+
+    code = loader.main(
+        ["--profile", "example", *add_options(expires=expires.isoformat())],
+        connect=lambda _: session,
+        ask=Answers("add"),
+        now=rig.clock.now,
+    )
+    # A portal record with the same expiry, judged by the engine at the same instant.
+    aws.dynamodb.put_item(TableName=TABLE, Item=portal_record(KEY, expires))
+    stored_day = found(aws, KEY)
+    assert stored_day == expires
+    rig.exceptions.found[KEY] = stored_day
+
+    assert (code == 0) is accepted
+    assert rig.run().success is accepted
+    assert "From the portal" not in repr(rig.log.entries)
