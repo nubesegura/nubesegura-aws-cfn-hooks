@@ -1,0 +1,28 @@
+# Live test of SC-AWS-S3-005. AWS rejects the policy twice: the bucket does not exist and the principal does not exist.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: CloudFormation hooks baseline - live test of the bucket policy control
+
+Parameters:
+  PrincipalAccount:
+    Type: String
+    AllowedValues: [outside, own]
+    Description: outside is the invented account 000000000000; own is the account of the stack
+
+Conditions:
+  Outside: !Equals [!Ref PrincipalAccount, outside]
+
+Resources:
+  Policy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: bckt-uswest2-cfnhooks-nonexistent-7f3a91c2-dev
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub
+                - arn:${AWS::Partition}:iam::${Account}:role/iamr-cfnhooks-nonexistent-dev
+                - Account: !If [Outside, "000000000000", !Ref "AWS::AccountId"]
+            Action: s3:PutBucketPolicy
+            Resource: !Sub arn:${AWS::Partition}:s3:::bckt-uswest2-cfnhooks-nonexistent-7f3a91c2-dev

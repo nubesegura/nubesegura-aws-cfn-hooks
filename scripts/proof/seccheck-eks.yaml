@@ -1,0 +1,20 @@
+# Live test of SC-AWS-EKS-002. AWS rejects the cluster: neither the role nor the subnets exist.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: CloudFormation hooks baseline - live test of the cluster version control
+
+Parameters:
+  Version:
+    Type: String
+    AllowedPattern: ^1\.[0-9]{2}$
+
+Resources:
+  Cluster:
+    Type: AWS::EKS::Cluster
+    Properties:
+      Name: eks-uswest2-cfnhooks-sectest-dev
+      Version: !Ref Version
+      RoleArn: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/iamr-uswest2-cfnhooks-nonexistent-dev
+      ResourcesVpcConfig:
+        SubnetIds: [subnet-00000000000000000, subnet-00000000000000001]
+        EndpointPublicAccess: false
+        EndpointPrivateAccess: true

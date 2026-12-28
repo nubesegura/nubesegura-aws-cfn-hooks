@@ -2,7 +2,7 @@
   "schema_version": "0.3",
   "id": "SC-AWS-CLOUDFRONT-002",
   "title": "CloudFront distributions should not point to non-existent S3 origins",
-  "description": "Checks with HeadBucket that the bucket of every S3 origin exists: regional, global, legacy, dualstack, FIPS, accelerate and website domains. A bucket that answers 403 exists and one that answers 404 is missing; that S3 answers 404, and not 403, for a missing bucket to a role without s3:ListBucket is not proven and is to be proven in the live tests. A bucket in another Region is asked there; any other answer could not be evaluated. Origins that are not S3 are not read. Access points, directory buckets, path-style domains and a declared S3 origin with another domain could not be evaluated. A bucket that the same operation creates after the distribution is reported as missing. A custom domain that points to S3 through DNS is not seen.",
+  "description": "Checks with HeadBucket that the bucket of every S3 origin exists: regional, global, legacy, dualstack, FIPS, accelerate and website domains. A bucket that answers 403 exists and one that answers 404 is missing, also for a role without s3:ListBucket (seen in the live tests). A bucket in another Region is asked there; any other answer could not be evaluated. Origins that are not S3 are not read. Access points, directory buckets, path-style domains and a declared S3 origin with another domain could not be evaluated. A bucket that the same operation creates after the distribution is reported as missing. A custom domain that points to S3 through DNS is not seen.",
   "prevents": "A distribution whose missing bucket another account can create to serve its own content.",
   "engines": [
     "hook"
