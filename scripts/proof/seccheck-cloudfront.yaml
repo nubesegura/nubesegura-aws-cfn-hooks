@@ -1,0 +1,56 @@
+# Live test of SC-AWS-CLOUDFRONT-002. AWS rejects the distribution: the certificate and the cache policy do not
+# exist. It is disabled too. The three existing buckets only receive HeadBucket, which the check role may not do.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: CloudFormation hooks baseline - live test of the S3 origin control
+
+Parameters:
+  MissingOrigin:
+    Type: String
+    AllowedValues: ["yes", "no"]
+  OwnBucket:
+    Type: String
+    AllowedPattern: ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$
+    Description: An existing bucket of this account, in us-west-2
+  OwnBucketOtherRegion:
+    Type: String
+    AllowedPattern: ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$
+    Description: An existing bucket of this account, in us-east-2
+  OtherAccountBucket:
+    Type: String
+    AllowedPattern: ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$
+    Description: An existing bucket of another account, in us-west-2
+
+Conditions:
+  WithMissing: !Equals [!Ref MissingOrigin, "yes"]
+
+Resources:
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: false
+        Comment: cfnhooks live test, expected to be rejected
+        Origins:
+          - Id: own
+            DomainName: !Sub ${OwnBucket}.s3.us-west-2.amazonaws.com
+            S3OriginConfig: {OriginAccessIdentity: ""}
+          - Id: own-other-region
+            DomainName: !Sub ${OwnBucketOtherRegion}.s3.us-east-2.amazonaws.com
+            S3OriginConfig: {OriginAccessIdentity: ""}
+          - Id: other-account
+            DomainName: !Sub ${OtherAccountBucket}.s3.us-west-2.amazonaws.com
+            S3OriginConfig: {OriginAccessIdentity: ""}
+          - !If
+            - WithMissing
+            - Id: missing
+              DomainName: bckt-uswest2-cfnhooks-nonexistent-7f3a91c2-dev.s3.us-west-2.amazonaws.com
+              S3OriginConfig: {OriginAccessIdentity: ""}
+            - !Ref AWS::NoValue
+        DefaultCacheBehavior:
+          TargetOriginId: own
+          ViewerProtocolPolicy: https-only
+          CachePolicyId: 00000000-0000-0000-0000-000000000000
+        ViewerCertificate:
+          AcmCertificateArn: !Sub arn:${AWS::Partition}:acm:us-east-1:${AWS::AccountId}:certificate/00000000-0000-0000-0000-000000000000
+          SslSupportMethod: sni-only
+          MinimumProtocolVersion: TLSv1.2_2021

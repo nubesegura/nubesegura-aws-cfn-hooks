@@ -1,0 +1,71 @@
+# Live test of SC-AWS-RDS-003. AWS rejects the instance: the class does not exist and the storage is under the minimum. The rollback
+# removes what the stack made before it (a subnet group and, in the private case, a network without gateway).
+AWSTemplateFormatVersion: "2010-09-09"
+Description: CloudFormation hooks baseline - live test of the database subnet control
+
+Parameters:
+  Network:
+    Type: String
+    AllowedValues: [public, private]
+    Description: public uses two subnets given by parameter; private makes a network without any gateway
+  PublicSubnetA:
+    Type: String
+    Default: ""
+  PublicSubnetB:
+    Type: String
+    Default: ""
+  InstanceClass:
+    Type: String
+    Default: db.t9.nonexistent
+    AllowedValues: [db.t9.nonexistent]
+
+Conditions:
+  Private: !Equals [!Ref Network, private]
+
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Condition: Private
+    Properties:
+      CidrBlock: 10.70.0.0/24
+
+  SubnetA:
+    Type: AWS::EC2::Subnet
+    Condition: Private
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.70.0.0/26
+      AvailabilityZone: !Select [0, !GetAZs ""]
+
+  SubnetB:
+    Type: AWS::EC2::Subnet
+    Condition: Private
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.70.0.64/26
+      AvailabilityZone: !Select [1, !GetAZs ""]
+
+  SubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupName: !Sub sng-uswest2-cfnhooks-sectest-${Network}-dev
+      DBSubnetGroupDescription: cfnhooks live test
+      SubnetIds:
+        - !If [Private, !Ref SubnetA, !Ref PublicSubnetA]
+        - !If [Private, !Ref SubnetB, !Ref PublicSubnetB]
+
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      DBInstanceIdentifier: !Sub db-uswest2-cfnhooks-sectest-${Network}-dev
+      Engine: postgres
+      DBInstanceClass: !Ref InstanceClass
+      DBSubnetGroupName: !Ref SubnetGroup
+      AllocatedStorage: "1"
+      StorageEncrypted: true
+      PubliclyAccessible: false
+      DeletionProtection: false
+      MasterUsername: fakeadmin
+      ManageMasterUserPassword: true
