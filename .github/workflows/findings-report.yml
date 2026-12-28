@@ -1,0 +1,40 @@
+# Sends the findings of this repository to the findings tracker: gitleaks and pip-audit. Checkov is sent by the
+# `report` job of infra-scan.yml. The action fixes these two file names on its side: do not rename the workflow.
+# It never fails a run; a scan that does not end is sent as a failed scan.
+name: findings-report
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    continue-on-error: true
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: nubesegura/nubesegura-findings-tracker@91e1a8c8c59adb12b052d4c3678c9e5e103d86b7 # main
+        env:
+          FINDINGS_INGEST_URL: ${{ secrets.FINDINGS_INGEST_URL }}
+        with:
+          tool: gitleaks
+      - uses: nubesegura/nubesegura-findings-tracker@91e1a8c8c59adb12b052d4c3678c9e5e103d86b7 # main
+        if: ${{ !cancelled() }}
+        env:
+          FINDINGS_INGEST_URL: ${{ secrets.FINDINGS_INGEST_URL }}
+        with:
+          tool: pip-audit

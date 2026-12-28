@@ -22,6 +22,13 @@ Linux with [uv](https://docs.astral.sh/uv/). The same script runs in CI:
 bash scripts/ci_local.sh
 ```
 
+## Findings report
+
+On `main`, on every push and once a week, the results of gitleaks and pip-audit
+(`.github/workflows/findings-report.yml`) and of Checkov with the organization's rules (job `report` of
+`.github/workflows/infra-scan.yml`) are sent to the findings tracker. These jobs never fail a run. They need the
+secrets `FINDINGS_INGEST_URL` and, for Checkov, `CHECKOV_RULES_READ_TOKEN`.
+
 ## Adding a control
 
 1. A module in `src/hooks/cfnhooks/src/cfnhooks/domain/controls/` that exposes `CONTROL`.

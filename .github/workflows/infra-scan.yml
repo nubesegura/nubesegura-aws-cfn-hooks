@@ -2,6 +2,8 @@
 # so it checks out the rules (without their exceptions file) and runs the tool itself.
 # The token is given only to the checkout of the rules. A pull request without it (fork or Dependabot) scans nothing
 # and says so; any other run without it fails.
+# The `report` job sends the result of `main` to the findings tracker and never fails a run; the weekly run is only
+# for it, so that new rules reach the findings without a commit.
 name: infra-scan
 
 on:
@@ -9,13 +11,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: "17 7 * * 1"
 
 permissions:
   contents: read
-
-concurrency:
-  group: infra-scan-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   RULES_REPOSITORY: nubesegura/nubesegura-checkov-custom-rules
@@ -27,8 +27,13 @@ env:
 
 jobs:
   custom-rules-scan:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Only the scan: `report` has no group, so that it never holds or cancels the scan of another push.
+    concurrency:
+      group: infra-scan-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Check that the rules token is available
         id: token
@@ -141,3 +146,45 @@ jobs:
             --rules-ref="$RULES_DISPLAY" \
             --notice="$NOTICE" \
             --exceptions="$RUNNER_TEMP/exceptions.yaml"
+
+  report:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: app
+          persist-credentials: false
+      # If it fails, the action still runs and sends a failed scan.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        with:
+          repository: ${{ env.RULES_REPOSITORY }}
+          ref: ${{ env.RULES_COMMIT }}
+          token: ${{ secrets.CHECKOV_RULES_READ_TOKEN }}
+          path: checkov-custom-rules
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          # `/docs/rules/` gives the severity of each rule; without it the scan fails.
+          sparse-checkout: |
+            /scripts/
+            /rules/
+            /rule_support/
+            /docs/rules/
+            /requirements.txt
+      - name: Stop if the exceptions file of the rules reached the runner
+        run: test -z "$(find . -path './checkov-custom-rules/*' -name exceptions.yaml)"
+      - uses: nubesegura/nubesegura-findings-tracker@91e1a8c8c59adb12b052d4c3678c9e5e103d86b7 # main
+        env:
+          FINDINGS_INGEST_URL: ${{ secrets.FINDINGS_INGEST_URL }}
+        with:
+          tool: checkov
+          repository: app
+          rules: checkov-custom-rules
+          folders: templates
+          environment: prod
