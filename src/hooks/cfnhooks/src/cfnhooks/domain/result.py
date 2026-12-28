@@ -52,6 +52,7 @@ class Event(StrEnum):
     COMPLIANT = "compliant"
     FINDING = "finding"
     EXCEPTED = "excepted"
+    EXCEPTION_BEYOND_LIMIT = "exception_beyond_limit"
     NOT_EVALUATED = "could_not_evaluate"
     PARENT_UNKNOWN = "parent_unknown"
     JUDGED_AT_ROOT = "judged_at_root"

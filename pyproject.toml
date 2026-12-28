@@ -31,7 +31,7 @@ select = ["E", "W", "F", "I", "N", "B", "UP", "SIM", "S", "RUF"]
 [tool.mypy]
 python_version = "3.15"
 strict = true
-files = ["src/hooks/cfnhooks/src", "src/hooks/services", "scripts/check_catalog.py", "scripts/check_leaks.py", "scripts/generate_tag_types.py"]
+files = ["src/hooks/cfnhooks/src", "src/hooks/services", "scripts/check_catalog.py", "scripts/check_leaks.py", "scripts/generate_tag_types.py", "scripts/exceptions.py"]
 mypy_path = "src/hooks/cfnhooks/src"
 
 [[tool.mypy.overrides]]

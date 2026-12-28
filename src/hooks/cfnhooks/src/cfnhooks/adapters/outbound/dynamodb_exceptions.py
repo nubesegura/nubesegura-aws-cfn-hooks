@@ -15,7 +15,7 @@ from cfnhooks.domain.result import EvaluationError, Reason
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
-def _expiry_day(item: Mapping[str, Any]) -> date:
+def expiry_day(item: Mapping[str, Any]) -> date:
     value = item.get("expires_on", {}).get("S", "")
     try:
         if _DAY.fullmatch(value):
@@ -47,4 +47,4 @@ class DynamoDbExceptions:
             self._clock,
         )
         item = response.get("Item")
-        return None if item is None else _expiry_day(item)
+        return None if item is None else expiry_day(item)
