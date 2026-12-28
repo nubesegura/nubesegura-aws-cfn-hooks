@@ -15,7 +15,7 @@ resources in Shared Services (prod tier). Every resource that accepts tags carri
 | Data key | `AWS::KMS::Key`, `AWS::KMS::Alias` | `alias/kms-useast2-cfnhooks-data-org` | Encrypts the exceptions table; rotation, 30-day deletion window |
 | Findings topic | `AWS::SNS::Topic`, `TopicPolicy`, `Subscription` | `sns-useast2-cfnhooks-findings-org` | Findings and execution errors of the hooks, by email |
 | Loader role | `AWS::IAM::Role` | `iamr-useast2-cfnhooks-loader-org` | Only identity that writes the exceptions table |
-| Audit log | `AWS::Logs::LogGroup` | `/cfnhooks/org/exceptions-audit` | Who changed which exception; 90 days |
+| Audit log | `AWS::Logs::LogGroup` | `/cfnhooks/org/exceptions-audit` | Who changed which exception; 365 days |
 
 ### Regional stack: `stk-<region>-cfnhooks-regional-org` (Shared Services, three Regions)
 

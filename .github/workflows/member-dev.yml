@@ -41,6 +41,7 @@ jobs:
           done
           mask "$(cut -d: -f5 <<<"$ROLE_ARN")"
           mask "$SHARED_ACCOUNT_ID"
+          if [[ -z $DATA_KEY_ARN ]]; then echo "::warning::The secret DATA_KEY_ARN is empty: exceptions are off"; fi
           mask "$DATA_KEY_ARN"
           mask "${DATA_KEY_ARN##*/}"
 
