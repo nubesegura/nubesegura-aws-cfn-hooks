@@ -14,7 +14,7 @@ resources in Shared Services (prod tier). Every resource that accepts tags carri
 | Exceptions table | `AWS::DynamoDB::Table` | `tb-useast2-cfnhooks-exceptions-org` | Accepted findings. Keys `account_id`, `exception_key`; PITR, deletion protection, customer managed key, resource policy |
 | Data key | `AWS::KMS::Key`, `AWS::KMS::Alias` | `alias/kms-useast2-cfnhooks-data-org` | Encrypts the exceptions table; rotation, 30-day deletion window |
 | Findings topic | `AWS::SNS::Topic`, `TopicPolicy`, `Subscription` | `sns-useast2-cfnhooks-findings-org` | Findings and execution errors of the hooks, by email |
-| Loader role | `AWS::IAM::Role` | `iamr-useast2-cfnhooks-loader-org` | Only identity that writes the exceptions table |
+| Loader role | `AWS::IAM::Role` | `iamr-useast2-cfnhooks-loader-org` | Lists, adds and removes exceptions |
 | Audit log | `AWS::Logs::LogGroup` | `/cfnhooks/org/exceptions-audit` | Who changed which exception; 365 days |
 
 ### Regional stack: `stk-<region>-cfnhooks-regional-org` (Shared Services, three Regions)
@@ -48,4 +48,4 @@ Installed by two StackSets, one for the development and one for the production a
 | StackSets and pipeline that install the member stack | StackSets deployer |
 | Encrypted parameter with the mode of each control in prod | Written by the owner by hand; its value is in no repository |
 | Parameter with the web ACL of the organization | Account add-ons |
-| Function that receives the catalog, and role that reads the exceptions | Controls portal |
+| Function that receives the catalog, role that reads the exceptions and role that adds them | Controls portal |

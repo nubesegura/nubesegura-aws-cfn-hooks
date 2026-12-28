@@ -501,9 +501,12 @@ def test_the_confirmation_shows_every_field(
         "reason: Fake sample",
         f"expires_on: {LATER}",
         "created_by: example-user",
-        f"created_at: {NOW:%Y-%m-%dT%H:%M:%SZ}",
     ):
         assert f"  {line}\n" in output
+    # A record that is not stored yet has no creation time to show.
+    stamp = f"  created_at: {NOW:%Y-%m-%dT%H:%M:%SZ}\n"
+    assert (stamp in output) is (action == "remove")
+    assert ("created_at" in output) is (action == "remove")
     assert "PROBLEM" not in output
 
 
@@ -575,8 +578,13 @@ def test_a_failed_write_is_recorded_as_failed(
     assert said in captured.err and "Done" not in captured.out
     assert "could not be recorded" not in captured.err and ACCOUNT not in captured.err
     records = {record["action"]: record for record in aws.audit()}
-    assert records["failed"]["of"] == records["add"]["id"]
-    assert records["failed"]["code"] == f"PutItem: {code}"
+    assert records["failed"] == {
+        "action": "failed",
+        "of": records["add"]["id"],
+        "code": f"PutItem: {code}",
+        "at": NOW.isoformat(),
+        "by": "example-user",
+    }
 
 
 def test_the_operator_is_told_when_the_failure_cannot_be_recorded(
@@ -733,3 +741,88 @@ def test_a_record_with_an_unexpected_type_can_be_listed_and_changed(
 
     assert len(aws.items()) == (1 if action == "replace" else 0)
     assert aws.audit()[0]["previous"]["reason"] is not None
+
+
+def test_stored_control_characters_never_reach_the_terminal(
+    aws: Aws, capsys: pytest.CaptureFixture[str]
+) -> None:
+    item = {
+        "account_id": {"S": "1\x1b[2J"},
+        "exception_key": {"S": "us-west-2#x\x1b[2J#SC-AWS-TAG-001#-"},
+        "stack_name": {"S": "y\x1b[2J"},
+        "expires_on": {"S": "never"},
+    }
+    aws.dynamodb.put_item(TableName=TABLE, Item=item)
+
+    assert run(aws, ["list"]) == 0
+
+    output = capsys.readouterr().out
+    assert "\x1b" not in output
+    assert "  key: us-west-2#x?[2J#SC-AWS-TAG-001#-\n" in output
+    assert "  account_id: 1?[2J\n" in output
+    assert "PROBLEM: the attribute stack_name says y?[2J" in output
+    assert "  expires_on: never (NOT VALID)\n" in output
+
+
+def portal_record(key: ExceptionKey, expires: date) -> dict[str, Any]:
+    """A registration as the controls portal writes it, with one attribute the command ignores."""
+    delete_after = datetime.combine(expires, datetime.min.time(), UTC) + timedelta(days=31)
+    values = {
+        "account_id": key.account_id,
+        "exception_key": key.sort_key,
+        "control_id": key.control_id,
+        "region": key.region,
+        "stack_name": key.stack_name,
+        "scope": "stack" if key.logical_id is None else "resource",
+        "source": "hook",
+        "reason": "From the portal",
+        "expires_on": expires.isoformat(),
+        "created_at": "2026-01-15T12:00:00Z",
+        "created_by": "portal-user",
+        "unknown_field": "ignored",
+    } | ({} if key.logical_id is None else {"logical_id": key.logical_id})
+    item = {name: {"S": value} for name, value in values.items()}
+    return item | {"expires_ttl": {"N": str(int(delete_after.timestamp()))}}
+
+
+@pytest.mark.parametrize(("control", "logical_id"), [(RESOURCE, "ExampleFunction"), (TAG, None)])
+def test_a_portal_record_is_read_listed_replaced_and_removed(
+    aws: Aws, capsys: pytest.CaptureFixture[str], control: str, logical_id: str | None
+) -> None:
+    key = ExceptionKey(control, ACCOUNT, "us-west-2", "example-stack", logical_id)
+    item = portal_record(key, date.fromisoformat(LATER))
+    aws.dynamodb.put_item(TableName=TABLE, Item=item)
+    options: dict[str, str | None] = {"control": control, "logical_id": logical_id}
+
+    assert found(aws, key) == date.fromisoformat(LATER)
+    assert run(aws, ["list"]) == 0
+    output = capsys.readouterr().out
+    assert "From the portal" in output and "PROBLEM" not in output
+
+    assert run(aws, add_options(**options), "replace") == 0
+    assert aws.items()[0]["expires_ttl"] == item["expires_ttl"]
+    aws.dynamodb.put_item(TableName=TABLE, Item=item)
+    assert run(aws, ["remove", *key_options(**options)], "remove") == 0
+
+    assert aws.items() == []
+    removed = next(r for r in aws.audit() if r["action"] == "remove")
+    assert removed["previous"] == plain(item)
+
+
+@pytest.mark.parametrize(
+    ("expired", "action"), [(False, "add"), (True, "replace"), (True, "remove")]
+)
+def test_a_portal_registration_made_meanwhile_is_left_alone(
+    aws: Aws, expired: bool, action: str
+) -> None:
+    # The portal can only write a key that is free or expired, so these are its possible races.
+    if expired:
+        old = portal_record(KEY, TODAY - timedelta(1))
+        aws.dynamodb.put_item(TableName=TABLE, Item=old)
+    new = portal_record(KEY, date.fromisoformat(LATER))
+    answers = Answers(action, before=lambda: aws.dynamodb.put_item(TableName=TABLE, Item=new))
+    arguments = ["remove", *key_options()] if action == "remove" else add_options()
+
+    assert run(aws, arguments, answers=answers) == 1
+
+    assert aws.items() == [new]

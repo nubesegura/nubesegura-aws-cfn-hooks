@@ -23,7 +23,7 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
-from cfnhooks.adapters.outbound.dynamodb_exceptions import _expiry_day
+from cfnhooks.adapters.outbound.dynamodb_exceptions import expiry_day
 from cfnhooks.domain import safe, stack_name
 from cfnhooks.domain.control import TagControl
 from cfnhooks.domain.registry import discover
@@ -219,7 +219,7 @@ def _key_fields(item: Item) -> dict[str, str] | None:
 def _expiry_of(item: Item) -> date | None:
     """The last day as the hooks read it, or None when they cannot."""
     try:
-        return _expiry_day(item)
+        return expiry_day(item)
     except EvaluationError:
         return None
 
@@ -390,7 +390,8 @@ def add(
         print("An exception with this key ALREADY EXISTS. It is now:")
         _show(previous)
         print("It will be replaced by:")
-    _show(item)
+    # created_at is set when the change is confirmed, so it is not shown yet.
+    _show({name: value for name, value in item.items() if name != "created_at"})
     condition = _condition(previous)
     write = partial(session.dynamodb.put_item, TableName=TABLE, Item=item, **condition)
     _apply(session, ask, clock, action, previous, item, write)
