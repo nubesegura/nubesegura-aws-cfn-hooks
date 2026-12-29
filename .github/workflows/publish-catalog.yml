@@ -1,0 +1,58 @@
+# Sends the control records of main to the controls portal, with the modes of prod read from the deployed
+# StackSet. Only by hand, after the portal is ready and after every change of mode. The logs are public: they
+# show counts, a result (accepted, incomplete, rejected or unknown) and the class of an error.
+name: publish-catalog
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-catalog
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: infra
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Mask private values
+        env:
+          ROLE_ARN: ${{ secrets.ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          if [[ -z $ROLE_ARN ]]; then echo "::error::The secret ROLE_ARN is missing"; exit 1; fi
+          printf '::add-mask::%s\n' "$(cut -d: -f5 <<<"$ROLE_ARN")"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+
+      # Before the credentials: every dependency comes from the lock and its hash is verified.
+      - name: Install the locked dependencies
+        run: |
+          set -euo pipefail
+          uv venv --quiet --python 3.15 .venv
+          uv pip sync --quiet --python .venv/bin/python --require-hashes requirements-dev.lock
+
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.ROLE_ARN }}
+          aws-region: us-east-2
+          mask-aws-account-id: true
+
+      - name: Publish the catalog
+        env:
+          PYTHONPATH: src/hooks/cfnhooks/src
+        run: .venv/bin/python scripts/publish_catalog.py
