@@ -1,5 +1,5 @@
 # Checkov with only the organization's rules, for a public repository: it cannot call the private shared workflow,
-# so it checks out the rules (without their exceptions file) and runs the tool itself.
+# so it checks out the newest rules (main, without their exceptions file) and runs the tool itself.
 # The token is given only to the checkout of the rules. A pull request without it (fork or Dependabot) scans nothing
 # and says so; any other run without it fails.
 # The `report` job sends the result of `main` to the findings tracker and never fails a run; the weekly run is only
@@ -19,8 +19,7 @@ permissions:
 
 env:
   RULES_REPOSITORY: nubesegura/nubesegura-checkov-custom-rules
-  RULES_COMMIT: d9f80188e73f9764d5b4ab705a9747c0d7f48099
-  RULES_DISPLAY: d9f8018
+  RULES_REF: main # always the newest rules, on purpose: a fixed version hides new controls
   SCAN_DIRECTORY: templates
   # One environment on a trunk: the prod rule set, the strictest.
   BRANCH_ENVIRONMENTS: main=prod
@@ -64,7 +63,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ env.RULES_REPOSITORY }}
-          ref: ${{ env.RULES_COMMIT }}
+          ref: ${{ env.RULES_REF }}
           token: ${{ secrets.CHECKOV_RULES_READ_TOKEN }}
           path: checkov-custom-rules
           persist-credentials: false
@@ -143,7 +142,7 @@ jobs:
             --repo="$REPOSITORY" \
             --branch="$BRANCH" \
             --event="$EVENT_NAME" \
-            --rules-ref="$RULES_DISPLAY" \
+            --rules-ref="$RULES_REF@$(git rev-parse --short HEAD)" \
             --notice="$NOTICE" \
             --exceptions="$RUNNER_TEMP/exceptions.yaml"
 
@@ -165,7 +164,7 @@ jobs:
         continue-on-error: true
         with:
           repository: ${{ env.RULES_REPOSITORY }}
-          ref: ${{ env.RULES_COMMIT }}
+          ref: ${{ env.RULES_REF }}
           token: ${{ secrets.CHECKOV_RULES_READ_TOKEN }}
           path: checkov-custom-rules
           persist-credentials: false
