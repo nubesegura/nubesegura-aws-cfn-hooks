@@ -46,6 +46,7 @@ jobs:
           ORG_ID: ${{ secrets.ORG_ID }}
           ORG_PATHS: ${{ secrets.ORG_PATHS }}
           DEV_ACCOUNT_ID: ${{ secrets.DEV_ACCOUNT_ID }}
+          TRACKER_ACCOUNT_ID: ${{ secrets.TRACKER_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           mask() { if [[ -n $1 ]]; then printf '::add-mask::%s\n' "$1"; fi; }
@@ -54,6 +55,7 @@ jobs:
           done
           mask "$(cut -d: -f5 <<<"$ROLE_ARN")"
           mask "$DEV_ACCOUNT_ID"
+          while IFS= read -r line; do mask "$line"; done <<<"$TRACKER_ACCOUNT_ID"
           if [[ $TARGET == central && -z $LOADER_PRINCIPAL_ARN ]]; then
             echo "::error::The secret LOADER_PRINCIPAL_ARN is missing"
             exit 1
@@ -105,6 +107,24 @@ jobs:
             exit 1
           fi
 
+      - name: Check the tracker account
+        if: inputs.target == 'central'
+        env:
+          TRACKER_ACCOUNT_ID: ${{ secrets.TRACKER_ACCOUNT_ID }}
+          ROLE_ARN: ${{ secrets.ROLE_ARN }}
+          DEV_ACCOUNT_ID: ${{ secrets.DEV_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          if [[ ! $TRACKER_ACCOUNT_ID =~ ^[0-9]{12}$ ]]; then
+            echo "::error::The secret TRACKER_ACCOUNT_ID is missing or is not an account ID"
+            exit 1
+          fi
+          if [[ $TRACKER_ACCOUNT_ID == "$(cut -d: -f5 <<<"$ROLE_ARN")" || $TRACKER_ACCOUNT_ID == "$DEV_ACCOUNT_ID" ]]; then
+            echo "::error::TRACKER_ACCOUNT_ID is the account of the deployment or of dev, not of the tracker"
+            exit 1
+          fi
+
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ secrets.ROLE_ARN }}
@@ -121,13 +141,15 @@ jobs:
           ORG_PATHS: ${{ secrets.ORG_PATHS }}
           DEV_ACCOUNT_ID: ${{ secrets.DEV_ACCOUNT_ID }}
           LOADER_PRINCIPAL_ARN: ${{ secrets.LOADER_PRINCIPAL_ARN }}
+          TRACKER_ACCOUNT_ID: ${{ secrets.TRACKER_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           organization=("OrganizationId=$ORG_ID" "OrganizationPaths=$ORG_PATHS")
           if [[ $TARGET == central ]]; then
             bash .github/scripts/deploy_stack.sh stk-useast2-cfnhooks-central-org us-east-2 \
               templates/central.yaml org "AlertEmail=$ALERT_EMAIL" \
-              "LoaderPrincipalArn=$LOADER_PRINCIPAL_ARN" "${organization[@]}"
+              "LoaderPrincipalArn=$LOADER_PRINCIPAL_ARN" "TrackerAccountId=$TRACKER_ACCOUNT_ID" \
+              "${organization[@]}"
           else
             bash .github/scripts/deploy_stack.sh "stk-${REGION//-/}-cfnhooks-regional-org" "$REGION" \
               templates/regional.yaml org "DevAccountId=$DEV_ACCOUNT_ID" "${organization[@]}"

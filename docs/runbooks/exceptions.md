@@ -2,20 +2,19 @@
 
 An exception accepts one finding for a limited time. It is stored in the table
 `tb-useast2-cfnhooks-exceptions-org` of Shared Services (us-east-2). It is written with
-`scripts/exceptions.py` and, when registration is enabled in the portal, by the controls portal,
-which is meant to register new exceptions. Exceptions are confidential: do not paste the output of
-the command, or an export of the table, into an issue, a pull request or any file of this repository.
+`scripts/exceptions.py`. Once the findings tracker (`nubesegura-findings-tracker`) is set to `write`
+the hooks exceptions, `SecOps` adds, changes and removes them there, and the command is kept for
+emergencies. Exceptions are confidential: do not paste the output of the command, or an export of the
+table, into an issue, a pull request or any file of this repository.
 
-## Portal registrations
+## Records of the findings tracker
 
-When registration is enabled in the portal, it is designed to write only a key that has no record, or
-whose record has expired, and not to change an active exception. Its records are listed, replaced and
-removed with the command like any other: to undo a registration, use `remove`. The portal keeps its
-own audit records, in the objects `audit/<yyyy>/<mm>/<dd>/` of its data bucket; the audit log of the
-command does not hold them.
+The findings tracker writes the same record as the command, with `source` = `hook`. Its records are
+listed, replaced and removed with the command like any other. The tracker keeps its own audit; the
+audit log of the command does not hold its changes.
 
 When a record changed unexpectedly, run `list` and read its `created_by` and `created_at`, then
-compare them with the audit log of the command and with the audit records of the portal.
+compare them with the audit log of the command and with the audit of the tracker.
 
 ## Before
 
@@ -145,8 +144,8 @@ the affected account and Region (CloudFormation console, Hooks, Disable), and en
 end.
 
 **A few records lost or wrong:** with the command, remove the wrong ones and add the missing ones,
-taking the values from the audit log and, for portal registrations, from the audit records of the
-portal, with the rules of [No backup to restore](#no-backup-to-restore). This needs no restore.
+taking the values from the audit log and, for changes made in the findings tracker, from its audit,
+with the rules of [No backup to restore](#no-backup-to-restore). This needs no restore.
 
 In the commands below, run as an administrator of Shared Services:
 
@@ -174,7 +173,7 @@ STACK=stk-useast2-cfnhooks-central-org
    hooks do not read it. It holds confidential data. In the real table, with the command: **remove**
    the records that are wrong or that did not exist before, and add the missing ones. The copy is
    older than the damage: before changing anything, check each difference against the audit of the
-   command and of the portal for changes after `<time-before-the-damage>`. Do not add what was removed
+   command and of the tracker for changes after `<time-before-the-damage>`. Do not add what was removed
    or shortened since, and keep what was added since.
 4. Delete the copy: `aws dynamodb delete-table --table-name "$TABLE-restore"`.
 5. Put the `NoCopies` statement back, run `infra-deploy` again and verify the policy (last step of the
@@ -220,7 +219,8 @@ normal deployment does not recreate a table that was deleted outside the stack.
    PARAMETERS=(ParameterKey=AlertEmail,UsePreviousValue=true
      ParameterKey=OrganizationId,UsePreviousValue=true
      ParameterKey=OrganizationPaths,UsePreviousValue=true
-     ParameterKey=LoaderPrincipalArn,UsePreviousValue=true)
+     ParameterKey=LoaderPrincipalArn,UsePreviousValue=true
+     ParameterKey=TrackerAccountId,UsePreviousValue=true)
    aws cloudformation create-change-set --stack-name "$STACK" --change-set-name table-out \
      --change-set-type UPDATE --capabilities CAPABILITY_NAMED_IAM \
      --template-body file://<copy-without-table> --parameters "${PARAMETERS[@]}"
@@ -277,15 +277,10 @@ A change with a `failed` record may have been applied. When in doubt, choose no 
 `remove` even if it has a `failed` record; apply an `add` or `replace` with one only after confirming
 it was intended; if a failed `replace` shortened the expiry, use the shorter one.
 
-Portal registrations are not in that log. Take them from the audit records of the portal. To read
-`audit/` of its bucket you need to be one of its administrative readers, or `SecOps` once that access
-is granted. Take only records of the hooks whose result is `registered`; one with no result or
-`not confirmed` follows the `failed` rule above. Do not load one that the log of the command shows
-removed or replaced later, or that has expired. The records give the creator, the key and the expiry
-but not the reason: ask the creator for it.
-
-Check the retention in force (lifecycle rule of `audit/` in its bucket) before relying on these
-records.
+Changes made in the findings tracker are not in that log. Take them from the audit of the tracker (its
+runbook says how to read it), and apply the same rules: a change whose result is not confirmed counts
+as a `failed` one, and do not load a record that the log of the command shows removed or replaced
+later, or that has expired.
 
 ## Left behind by a failed first installation
 
